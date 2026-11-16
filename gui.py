@@ -44,7 +44,7 @@ FONT_UI = "Microsoft YaHei UI"
 FONT_MONO = "Consolas"
 
 APP_TITLE = "Onkoku"
-APP_VERSION = "1.2.1"
+APP_VERSION = "1.2.2"
 
 RADIUS = 10       # 卡片
 RADIUS_CTRL = 6   # 控件
@@ -2147,7 +2147,9 @@ class Onkoku(tk.Tk):
         env = tk.Frame(card.body, bg=LAYER)
         env.pack(fill="x", padx=12, pady=18)
 
-        runtime = APP_DATA / "runtime"
+        # 运行库装在程序目录里（{app}\runtime），不是用户数据目录。
+        # 写死 APP_DATA/"runtime" 会在装好之后仍然显示 MISSING。
+        runtime = paths.RUNTIME_DIR
         items = [
             ("FFMPEG", runtime / "ffmpeg" / "ffmpeg.exe", None),
             ("WHISPER", runtime / "whisper" / "whisper-cli.exe", None),
