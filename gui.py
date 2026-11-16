@@ -44,7 +44,7 @@ FONT_UI = "Microsoft YaHei UI"
 FONT_MONO = "Consolas"
 
 APP_TITLE = "Onkoku"
-APP_VERSION = "1.2.4"
+APP_VERSION = "1.2.5"
 
 RADIUS = 10       # 卡片
 RADIUS_CTRL = 6   # 控件
@@ -2159,7 +2159,7 @@ class Onkoku(tk.Tk):
                     padx=4, pady=4)
         card.grid(row=0, column=column, sticky="nsew")
 
-        body = tk.Frame(card.body, bg=LAYER, cursor="hand2")
+        body = tk.Frame(card.body, bg=LAYER)
         body.pack(fill="both", expand=True, padx=14, pady=12)
 
         line = tk.Frame(body, bg=LAYER)
@@ -2190,9 +2190,6 @@ class Onkoku(tk.Tk):
             font=(FONT_MONO, 7), anchor="w",
         )
         step.pack(fill="x", pady=(9, 0))
-
-        for widget in (body, line, name, state, bar, step):
-            widget.bind("<Button-1>", lambda _e, target=key: self._goto(target))
 
         self._status_rows[key] = {"state": state, "bar": bar, "step": step}
 
@@ -2272,43 +2269,9 @@ class Onkoku(tk.Tk):
             font=(FONT_MONO, 7),
         ).pack(side="left")
 
-        button = Btn(foot, "进入", command, style="subtle",
-                     height=28, padx=12, bg=LAYER)
-        button.pack(side="right")
-
-        def enter():
-            card.set_outline("#3a3a3a")
-            button.set_style("standard")
-
-        def leave():
-            card.set_outline(STROKE)
-            button.set_style("subtle")
-
-        self._hover_bind(card, enter, leave)
-
-    def _hover_bind(self, widget, on_enter, on_leave):
-        def enter(_event):
-            on_enter()
-
-        def leave(event):
-            node = self.winfo_containing(event.x_root, event.y_root)
-            while node is not None:
-                if node is widget:
-                    return
-                node = getattr(node, "master", None)
-            on_leave()
-
-        def walk(current):
-            current.bind("<Enter>", enter, add="+")
-            current.bind("<Leave>", leave, add="+")
-            for child in current.winfo_children():
-                walk(child)
-
-        walk(widget)
-
-    # --------------------------------------------------------
-    # Page: japanese
-    # --------------------------------------------------------
+        # 卡片不描边，按钮常驻边框，和其它按钮保持同一套观感
+        Btn(foot, "进入", command, style="standard",
+            height=28, padx=12, bg=LAYER).pack(side="right")
 
     def _page_japanese(self):
         body = self._page_body()
