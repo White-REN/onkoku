@@ -44,7 +44,7 @@ FONT_UI = "Microsoft YaHei UI"
 FONT_MONO = "Consolas"
 
 APP_TITLE = "Onkoku"
-APP_VERSION = "1.2.5"
+APP_VERSION = "1.2.6"
 
 RADIUS = 10       # 卡片
 RADIUS_CTRL = 6   # 控件
@@ -2087,7 +2087,7 @@ class Onkoku(tk.Tk):
         row.pack(fill="x")
 
         tk.Label(
-            row, text="© 2026 REN   ·   OPENAI × GPT-5.6 LUNA",
+            row, text="© 2026 REN   ·   GPT-5.6 LUNA × DeepSeek-V4.1-Flash",
             bg=BG, fg=TEXT_3, font=(FONT_MONO, 7),
         ).pack(side="left")
 
