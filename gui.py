@@ -44,7 +44,7 @@ FONT_UI = "Microsoft YaHei UI"
 FONT_MONO = "Consolas"
 
 APP_TITLE = "Onkoku"
-APP_VERSION = "1.2.2"
+APP_VERSION = "1.2.4"
 
 RADIUS = 10       # 卡片
 RADIUS_CTRL = 6   # 控件
@@ -1604,11 +1604,13 @@ class Onkoku(tk.Tk):
         self._page_state = {
             "japanese": {
                 "hint": "等待选择视频…",
-                "log": [], "progress": 0.0, "text": "等待开始", "stages": [],
+                "log": [], "progress": 0.0, "text": "等待开始",
+                "state": "idle", "stages": [],
             },
             "translate": {
                 "hint": "等待选择日语字幕 MKV…",
-                "log": [], "progress": 0.0, "text": "等待开始", "stages": [],
+                "log": [], "progress": 0.0, "text": "等待开始",
+                "state": "idle", "stages": [],
             },
         }
 
@@ -2095,48 +2097,26 @@ class Onkoku(tk.Tk):
             bg=BG, fg=TEXT_3, font=(FONT_MONO, 7),
         ).pack(side="right")
 
-        self._group(body, "WORKFLOW", "3 STEPS").pack(fill="x", pady=(20, 8))
+        # 与上面两张功能卡同列对齐的状态卡：字幕下面放字幕，翻译下面放翻译
+        status_row = tk.Frame(body, bg=BG)
+        status_row.pack(fill="x", pady=(14, 0))
 
-        workflow = Card(body, radius=RADIUS, fill=LAYER, outline="",
-                        padx=4, pady=4)
-        workflow.pack(fill="x")
+        status_row.grid_columnconfigure(0, weight=1, uniform="home")
+        status_row.grid_columnconfigure(1, minsize=14)
+        status_row.grid_columnconfigure(2, weight=1, uniform="home")
+        status_row.grid_rowconfigure(0, minsize=104)
 
-        wf = tk.Frame(workflow.body, bg=LAYER)
-        wf.pack(fill="x", padx=12, pady=20)
+        self._status_rows = {}
 
-        steps = [
-            ("01", "语音识别", "VAD 分段 + WHISPER"),
-            ("02", "断句与时间轴", "SUDACHI 分词"),
-            ("03", "封装", "FFMPEG → MKV"),
-        ]
+        self._home_status_card(
+            status_row, 0, "japanese", "日语字幕", "VIDEO → JA"
+        )
+        self._home_status_card(
+            status_row, 2, "translate", "字幕翻译", "JA → ZH"
+        )
 
-        for i, (number, title, sub) in enumerate(steps):
-            column = i * 2
-            wf.grid_columnconfigure(column, weight=1, uniform="wf")
-
-            cell = tk.Frame(wf, bg=LAYER)
-            cell.grid(row=0, column=column, sticky="w")
-
-            tk.Label(
-                cell, text=number, bg=LAYER, fg=TEXT_3,
-                font=(FONT_MONO, 7, "bold"), anchor="w",
-            ).pack(fill="x")
-
-            tk.Label(
-                cell, text=title, bg=LAYER, fg=TEXT,
-                font=(FONT_UI, 9), anchor="w",
-            ).pack(fill="x", pady=(5, 3))
-
-            tk.Label(
-                cell, text=sub, bg=LAYER, fg=TEXT_3,
-                font=(FONT_MONO, 7), anchor="w",
-            ).pack(fill="x")
-
-            if i < len(steps) - 1:
-                wf.grid_columnconfigure(column + 1, minsize=25)
-                tk.Frame(wf, bg=STROKE_SOFT, width=1).grid(
-                    row=0, column=column + 1, sticky="ns", pady=2,
-                )
+        cancel_after(self, "_home_tick_job")
+        self._home_tick_job = self.after(200, self._home_tick)
 
         self._group(body, "ENVIRONMENT", "LOCAL RUNTIME").pack(fill="x", pady=(20, 8))
 
@@ -2168,6 +2148,85 @@ class Onkoku(tk.Tk):
 
             box = self._stat(env, name, detail, ok)
             box.grid(row=0, column=column, sticky="w")
+
+    def _home_status_card(self, parent, column, key, title, subtitle):
+        """一张卡对应一条流水线：状态、进度条、当前步骤。
+
+        数据读 _page_state——那是每一页自己的进度状态，所以两张卡能同时
+        显示两个模块，和当前停在哪一页无关。
+        """
+        card = Card(parent, radius=RADIUS, fill=LAYER, outline="",
+                    padx=4, pady=4)
+        card.grid(row=0, column=column, sticky="nsew")
+
+        body = tk.Frame(card.body, bg=LAYER, cursor="hand2")
+        body.pack(fill="both", expand=True, padx=14, pady=12)
+
+        line = tk.Frame(body, bg=LAYER)
+        line.pack(fill="x")
+
+        name = tk.Label(
+            line, text=title, bg=LAYER, fg=TEXT,
+            font=(FONT_UI, 10, "bold"), anchor="w",
+        )
+        name.pack(side="left")
+
+        tk.Label(
+            line, text=subtitle, bg=LAYER, fg=TEXT_3,
+            font=(FONT_MONO, 7), anchor="w",
+        ).pack(side="left", padx=(8, 0))
+
+        state = tk.Label(
+            line, text="IDLE", bg=LAYER, fg=TEXT_3,
+            font=(FONT_MONO, 7, "bold"), anchor="e",
+        )
+        state.pack(side="right")
+
+        bar = Bar(body, height=5, bg=LAYER)
+        bar.pack(fill="x", pady=(14, 0))
+
+        step = tk.Label(
+            body, text="等待开始", bg=LAYER, fg=TEXT_3,
+            font=(FONT_MONO, 7), anchor="w",
+        )
+        step.pack(fill="x", pady=(9, 0))
+
+        for widget in (body, line, name, state, bar, step):
+            widget.bind("<Button-1>", lambda _e, target=key: self._goto(target))
+
+        self._status_rows[key] = {"state": state, "bar": bar, "step": step}
+
+    STATUS_STYLES = {
+        "idle": ("IDLE", TEXT_3),
+        "running": ("RUNNING", ACCENT),
+        "done": ("DONE", ACCENT),
+        "error": ("FAILED", DANGER),
+        "cancelled": ("CANCELLED", TEXT_2),
+    }
+
+    def _home_tick(self):
+        """首页可见时轮询两条流水线的状态，切走就停。"""
+        if not self.winfo_exists() or self.current_page != "home":
+            self._home_tick_job = None
+            return
+
+        for key, row in getattr(self, "_status_rows", {}).items():
+            state = self._page_state.get(key) or {}
+
+            label, color = self.STATUS_STYLES.get(
+                state.get("state", "idle"), ("IDLE", TEXT_3)
+            )
+
+            if self._alive(row["state"]):
+                row["state"].configure(text=label, fg=color)
+
+            if self._alive(row["bar"]):
+                row["bar"].set(state.get("progress", 0.0))
+
+            if self._alive(row["step"]):
+                row["step"].configure(text=state.get("text") or "等待开始")
+
+        self._home_tick_job = self.after(280, self._home_tick)
 
     def _home_card(self, parent, column, glyph, title, subtitle,
                    description, chips, footnote, command):
@@ -3006,6 +3065,7 @@ class Onkoku(tk.Tk):
             state["log"].clear()
             state["progress"] = 0.0
             state["text"] = "启动…"
+            state["state"] = "running"
 
         self.status.set("running")
 
@@ -3089,6 +3149,11 @@ class Onkoku(tk.Tk):
             self._ui(lambda: self._job_done(False, reason, ""))
 
     def _job_done(self, ok, message, detail="", cancelled=False):
+        state = self._page_state.get(self._job_page or self.current_page)
+
+        if state is not None:
+            state["state"] = "cancelled" if cancelled else ("done" if ok else "error")
+
         self.busy = False
         self._process = None
         self._cancelled = False
