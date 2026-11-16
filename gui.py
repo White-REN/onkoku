@@ -44,7 +44,7 @@ FONT_UI = "Microsoft YaHei UI"
 FONT_MONO = "Consolas"
 
 APP_TITLE = "Onkoku"
-APP_VERSION = "1.2.6"
+APP_VERSION = "1.2.7"
 
 RADIUS = 10       # 卡片
 RADIUS_CTRL = 6   # 控件
@@ -1598,6 +1598,9 @@ class Onkoku(tk.Tk):
         self.start_pill = None
         self.stages = []
         self._job_page = None
+        self._pages = {}
+        self._page_widgets = {}
+        self._home_tick_job = None
 
         # 每个页面各存一份日志/进度/阶段状态。页面切换会重建控件，
         # 状态放在这里才不会丢，也不会串到另一个页面去。
@@ -1816,6 +1819,12 @@ class Onkoku(tk.Tk):
     # --------------------------------------------------------
 
     def _goto(self, page, animate=True):
+        """切页。每个页面只构建一次，之后只切换显示。
+
+        以前每切一次就销毁重建整页：销毁 34ms + 构建 60ms，按下之后要空转
+        90ms 才开始滑动，手感就是"卡一下再动"。现在首次进入才构建，之后
+        只 place 一下，切换基本无感。
+        """
         self.current_page = page
 
         for key, item in self._nav_items.items():
@@ -1823,29 +1832,67 @@ class Onkoku(tk.Tk):
 
         cancel_after(self, "_page_anim")
 
-        for widget in self.main.winfo_children():
-            widget.destroy()
+        host = self._pages.get(page)
 
-        self.progress = None
-        self.progress_text = None
-        self.progress_value = None
-        self.log_panel = None
-        self.start_pill = None
-        self.stages = []
+        if host is None:
+            host = tk.Frame(self.main, bg=BG)
+            self._pages[page] = host
 
-        self.page_host = tk.Frame(self.main, bg=BG)
-        self.page_host.place(x=0, y=0, relwidth=1, relheight=1)
+            previous_host = self.page_host
+            self.page_host = host
 
-        builder = {
-            "home": self._page_home,
-            "japanese": self._page_japanese,
-            "translate": self._page_translate,
-        }.get(page)
+            self.progress = None
+            self.progress_text = None
+            self.progress_value = None
+            self.log_panel = None
+            self.start_pill = None
+            self.stages = []
 
-        if builder is not None:
-            builder()
+            builder = {
+                "home": self._page_home,
+                "japanese": self._page_japanese,
+                "translate": self._page_translate,
+            }.get(page)
 
-        self._restore_page_state(page)
+            if builder is not None:
+                builder()
+
+            self._page_widgets[page] = {
+                "progress": self.progress,
+                "progress_text": self.progress_text,
+                "progress_value": self.progress_value,
+                "log_panel": self.log_panel,
+                "start_pill": self.start_pill,
+                "stages": self.stages,
+            }
+
+            self.page_host = previous_host
+
+        # 把这一页的控件引用装回 self，进度和日志都靠它们定位
+        widgets = self._page_widgets.get(page)
+
+        if widgets is None:
+            self.progress = None
+            self.progress_text = None
+            self.progress_value = None
+            self.log_panel = None
+            self.start_pill = None
+            self.stages = []
+        else:
+            for name, value in widgets.items():
+                setattr(self, name, value)
+
+        for other_page, other in self._pages.items():
+            if other is not host:
+                other.place_forget()
+
+        host.place(x=0, y=0, relwidth=1, relheight=1)
+        self.page_host = host
+
+        self._sync_page_state(page)
+
+        if page == "home" and getattr(self, "_home_tick_job", None) is None:
+            self._home_tick_job = self.after(200, self._home_tick)
 
         if animate:
             self._slide_page()
@@ -3204,6 +3251,7 @@ class Onkoku(tk.Tk):
             # 长任务能刷几千行，留最近 2000 行足够回溯
             if len(state["log"]) > 2000:
                 del state["log"][:200]
+                state["shown"] = max(0, state.get("shown", 0) - 200)
 
         if panel is not None:
             self._ui(lambda: panel.append(message))
@@ -3221,10 +3269,17 @@ class Onkoku(tk.Tk):
         try:
             target.append(message)
         except tk.TclError:
-            pass
+            return
 
-    def _restore_page_state(self, page):
-        """重建页面后把这一页自己的进度、日志、阶段状态放回去。"""
+        state = self._page_state.get(page)
+        if state is not None:
+            state["shown"] = min(state.get("shown", 0) + 1, len(state["log"]))
+
+    def _sync_page_state(self, page):
+        """把这一页的状态推到控件上：进度、日志、阶段。
+
+        页面是缓存的，日志面板里可能已经有内容，所以只补 shown 之后新进来的行。
+        """
         state = self._page_state.get(page)
 
         if state is None:
@@ -3245,9 +3300,13 @@ class Onkoku(tk.Tk):
             self.progress_text.configure(text=state["text"])
 
         if self._alive(self.log_panel):
-            panel = self.log_panel
-            for line in list(state["log"]):
-                panel.append(line)
+            shown = state.get("shown", 0)
+            pending = state["log"][shown:]
+
+            for line in pending:
+                self.log_panel.append(line)
+
+            state["shown"] = len(state["log"])
 
         for index, stage_state in enumerate(state.get("stages", [])):
             self._set_stage(index, stage_state, record=False)
