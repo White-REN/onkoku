@@ -72,12 +72,18 @@ def resolve_runtime(explicit=None):
     if RUNTIME.is_dir():
         return RUNTIME
 
-    # 开发机上运行库通常放在用户目录；1.2.0 改名后新目录优先，旧目录兜底
-    for name in ("Onkoku", "SubtitleTool"):
-        fallback = Path(os.environ.get("LOCALAPPDATA", "")) / name / "runtime"
-        if fallback.is_dir():
-            log(f"项目里没有 runtime/，改用 {fallback}")
-            return fallback
+    # 开发机上运行库通常在用户目录；1.2.0 改名后新目录优先，旧目录兜底。
+    # 都找不到时，用已安装程序里的那份（内容就是上次打进去的，完全一致）。
+    local = Path(os.environ.get("LOCALAPPDATA", ""))
+
+    for candidate in (
+        local / "Onkoku" / "runtime",
+        local / "SubtitleTool" / "runtime",
+        local / "Programs" / "Onkoku" / "runtime",
+    ):
+        if candidate.is_dir():
+            log(f"项目里没有 runtime/，改用 {candidate}")
+            return candidate
 
     raise SystemExit(
         "找不到 runtime/（ffmpeg / llama / whisper）。\n"
