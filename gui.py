@@ -44,7 +44,7 @@ FONT_UI = "Microsoft YaHei UI"
 FONT_MONO = "Consolas"
 
 APP_TITLE = "Onkoku"
-APP_VERSION = "1.2.7"
+APP_VERSION = "1.2.10"
 
 RADIUS = 10       # 卡片
 RADIUS_CTRL = 6   # 控件
@@ -1576,6 +1576,16 @@ class Onkoku(tk.Tk):
     def __init__(self):
         super().__init__()
 
+        # 先藏起来，并且设成全透明：构建期间窗口要是已经映射出去，用户会先
+        # 看到一个白框，再等 250ms 绘制完才有内容。透明状态下画完再显现，
+        # 用户看到的第一帧就是完整界面。
+        self.withdraw()
+
+        try:
+            self.attributes("-alpha", 0.0)
+        except tk.TclError:
+            pass
+
         self.title(APP_TITLE)
         self.configure(bg=BG)
         self.minsize(1120, 810)
@@ -1648,6 +1658,18 @@ class Onkoku(tk.Tk):
 
         # 安装包不带翻译模型，首次启动提示一次
         self.after(900, self._check_models)
+
+        # 透明状态下布局并画完首帧，再显现
+        self.update_idletasks()
+        self.deiconify()
+        self.update()
+
+        try:
+            self.attributes("-alpha", 1.0)
+        except tk.TclError:
+            pass
+
+        self.update_idletasks()
 
     def _check_models(self):
         if self.busy or not self.winfo_exists():
