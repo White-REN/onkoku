@@ -1180,7 +1180,7 @@ class ModelDialog(tk.Toplevel):
 
         if kind == "translate":
             self._build_picker(body)
-            geometry = "600x516"
+            geometry = "600x540"
         else:
             self._build_missing(body, copy)
             geometry = "580x372"
@@ -1265,49 +1265,62 @@ class ModelDialog(tk.Toplevel):
         frame = tk.Frame(parent, bg=LAYER, cursor="hand2")
         frame.pack(fill="x", pady=3)
 
+        # 顶部对齐到标题那一行：整行居中会让圆点悬在标题和副标题之间
         mark = tk.Label(
             frame, text="○", bg=LAYER, fg=TEXT_3, font=(FONT_MONO, 9),
         )
-        mark.pack(side="left", padx=(12, 10), pady=10)
+        mark.pack(side="left", padx=(12, 10), pady=(11, 0), anchor="n")
 
         middle = tk.Frame(frame, bg=LAYER)
-        middle.pack(side="left", fill="x", expand=True, pady=8)
+        middle.pack(side="left", fill="x", expand=True, pady=8, padx=(0, 16))
+
+        head = tk.Frame(middle, bg=LAYER)
+        head.pack(fill="x")
 
         title = tk.Label(
-            middle, text=item["label"], bg=LAYER, fg=TEXT,
+            head, text=item["label"], bg=LAYER, fg=TEXT,
             font=(FONT_UI, 10, "bold"), anchor="w",
         )
-        title.pack(fill="x")
+        title.pack(side="left")
 
         note = tk.Label(
             middle, text=f"{item['tier']} · {item['note']}", bg=LAYER, fg=TEXT_3,
-            font=(FONT_MONO, 7), anchor="w",
+            font=(FONT_MONO, 8), anchor="w",
         )
-        note.pack(fill="x", pady=(3, 0))
+        note.pack(fill="x", pady=(5, 0))
 
-        size = item.get("size") or 0
-        tk.Label(
-            frame, text=human_size_bytes(size) if size else "—",
-            bg=LAYER, fg=TEXT_2, font=(FONT_MONO, 8),
-        ).pack(side="right", padx=(0, 12))
-
+        # 徽章跟在模型名后面，右侧只留大小这一列，四行的数字才对得齐
         filename = item["filename"]
+
+        badge_text = ""
+        badge_color = TEXT_2
+
         if filename in self._installed:
             using = filename == self._current
-            tk.Label(
-                frame, text="使用中" if using else "已安装",
-                bg=LAYER, fg=ACCENT if using else TEXT_2,
-                font=(FONT_MONO, 7, "bold"),
-            ).pack(side="right", padx=(0, 10))
+            badge_text = "使用中" if using else "已安装"
+            badge_color = ACCENT if using else TEXT_2
         elif recommended:
-            tk.Label(
-                frame, text="推荐", bg=LAYER, fg=ACCENT,
-                font=(FONT_MONO, 7, "bold"),
-            ).pack(side="right", padx=(0, 10))
+            badge_text = "推荐"
+            badge_color = ACCENT
+
+        badge = tk.Label(
+            head, text=badge_text, bg=LAYER, fg=badge_color,
+            font=(FONT_MONO, 7, "bold"),
+        )
+        badge.pack(side="left", padx=(8, 0), pady=(2, 0))
+
+        size = item.get("size") or 0
+
+        size_label = tk.Label(
+            frame, text=human_size_bytes(size) if size else "—",
+            bg=LAYER, fg=TEXT_2, font=(FONT_MONO, 8),
+        )
+        size_label.pack(side="right", padx=(0, 12))
 
         self._rows[item["key"]] = {
-            "frame": frame, "mark": mark, "title": title, "note": note,
-            "size": frame.winfo_children()[-1] if not recommended else None,
+            "frame": frame, "mark": mark, "middle": middle,
+            "head": head, "title": title, "note": note,
+            "badge": badge, "size": size_label,
         }
 
         for widget in (frame, mark, middle, title, note):
@@ -1324,7 +1337,7 @@ class ModelDialog(tk.Toplevel):
         background = LAYER_ALT if selected else LAYER
 
         try:
-            for name in ("frame", "mark", "title", "note"):
+            for name in ("frame", "mark", "middle", "head", "title", "note", "badge", "size"):
                 row[name].configure(bg=background)
             row["mark"].configure(
                 text="●" if selected else "○",
@@ -1394,10 +1407,7 @@ class ModelDialog(tk.Toplevel):
         elif installed:
             text, state, hint = "使用这个模型", "normal", ""
         else:
-            size = item.get("size") or 0
             text = f"下载 {item['label']}"
-            if size:
-                text += f"（{human_size_bytes(size)}）"
 
             has_url = bool(item.get("url"))
             state = "normal" if has_url else "disabled"
@@ -1587,7 +1597,20 @@ class Onkoku(tk.Tk):
         self.log_panel = None
         self.start_pill = None
         self.stages = []
-        self._active_log = None
+        self._job_page = None
+
+        # 每个页面各存一份日志/进度/阶段状态。页面切换会重建控件，
+        # 状态放在这里才不会丢，也不会串到另一个页面去。
+        self._page_state = {
+            "japanese": {
+                "hint": "等待选择视频…",
+                "log": [], "progress": 0.0, "text": "等待开始", "stages": [],
+            },
+            "translate": {
+                "hint": "等待选择日语字幕 MKV…",
+                "log": [], "progress": 0.0, "text": "等待开始", "stages": [],
+            },
+        }
 
         self.video_name = None
         self.video_meta = None
@@ -1819,6 +1842,8 @@ class Onkoku(tk.Tk):
 
         if builder is not None:
             builder()
+
+        self._restore_page_state(page)
 
         if animate:
             self._slide_page()
@@ -2329,7 +2354,6 @@ class Onkoku(tk.Tk):
 
         self.log_panel = LogPanel(body, "OUTPUT", bg=BG)
         self.log_panel.pack(fill="both", expand=True, pady=(16, 0))
-        self.log_panel.append("等待选择视频…")
 
     def _stage_row(self, parent, number, name, cn_name, divider=True):
         row = tk.Frame(parent, bg=LAYER)
@@ -2362,7 +2386,13 @@ class Onkoku(tk.Tk):
 
         return (name_label, chip)
 
-    def _set_stage(self, index, state):
+    def _set_stage(self, index, state, record=True):
+        if record and index >= 0:
+            states = self._page_state["japanese"]["stages"]
+            while len(states) <= index:
+                states.append("wait")
+            states[index] = state
+
         if index < 0 or index >= len(self.stages):
             return
 
@@ -2543,7 +2573,6 @@ class Onkoku(tk.Tk):
 
         self.log_panel = LogPanel(body, "OUTPUT", bg=BG)
         self.log_panel.pack(fill="both", expand=True, pady=(16, 0))
-        self.log_panel.append("等待选择日语字幕 MKV…")
 
     def _build_local_engine(self, parent):
         tk.Frame(parent, bg=STROKE_SOFT, height=1).pack(fill="x", padx=12, pady=(12, 0))
@@ -2963,15 +2992,26 @@ class Onkoku(tk.Tk):
     def _launch(self, name, command, on_line):
         self.busy = True
         self.job_name = name
-        self._active_log = self.log_panel
         self._cancelled = False
         self._process = None
+
+        # 任务绑定到发起的那个页面：进度和日志只写它自己的状态，
+        # 切到别的页面看不到这个任务的进度，切回来还能接上。
+        self._job_page = self.current_page
+        state = self._page_state.get(self._job_page)
+
+        if state is not None:
+            state["log"].clear()
+            state["progress"] = 0.0
+            state["text"] = "启动…"
 
         self.status.set("running")
 
         if self._alive(self.start_pill):
             self.start_pill.set_state("normal")
             self.start_pill.set_text("取消")
+
+        self._apply_progress(0, "启动…")
 
         self._log("")
         self._log(">>> " + " ".join(str(part) for part in command[1:]))
@@ -3048,7 +3088,6 @@ class Onkoku(tk.Tk):
 
     def _job_done(self, ok, message, detail="", cancelled=False):
         self.busy = False
-        self._active_log = None
         self._process = None
         self._cancelled = False
 
@@ -3101,6 +3140,18 @@ class Onkoku(tk.Tk):
     # --------------------------------------------------------
 
     def _apply_progress(self, value, text=None):
+        page = self._job_page or self.current_page
+        state = self._page_state.get(page)
+
+        if state is not None:
+            state["progress"] = value
+            if text is not None:
+                state["text"] = text
+
+        # 进度只画在自己那个页面上：切到别的页面应该看到那一页自己的状态
+        if page != self.current_page:
+            return
+
         if self._alive(self.progress):
             self.progress.set(value)
 
@@ -3114,10 +3165,62 @@ class Onkoku(tk.Tk):
         self._ui(lambda: self._apply_progress(value, text))
 
     def _log(self, message, panel=None):
-        target = panel or self._active_log or self.log_panel
-        if target is None:
+        page = self._job_page or self.current_page
+        state = self._page_state.get(page)
+
+        if state is not None:
+            state["log"].append(message)
+
+            # 长任务能刷几千行，留最近 2000 行足够回溯
+            if len(state["log"]) > 2000:
+                del state["log"][:200]
+
+        if panel is not None:
+            self._ui(lambda: panel.append(message))
             return
-        self._ui(lambda: target.append(message))
+
+        # 线程里不能碰 Tk（winfo_exists 会抛 "main thread is not in main loop"），
+        # 存活判断和写入都放进主线程的回调里做
+        self._ui(lambda: self._append_log(page, message))
+
+    def _append_log(self, page, message):
+        if page != self.current_page or not self._alive(self.log_panel):
+            return
+
+        target = self.log_panel
+        try:
+            target.append(message)
+        except tk.TclError:
+            pass
+
+    def _restore_page_state(self, page):
+        """重建页面后把这一页自己的进度、日志、阶段状态放回去。"""
+        state = self._page_state.get(page)
+
+        if state is None:
+            return
+
+        if not state["log"] and state.get("hint"):
+            state["log"].append(state["hint"])
+
+        if self._alive(self.progress):
+            self.progress.set(state["progress"])
+
+        if self._alive(self.progress_value):
+            self.progress_value.configure(
+                text=f"{int(round(state['progress']))}%"
+            )
+
+        if self._alive(self.progress_text):
+            self.progress_text.configure(text=state["text"])
+
+        if self._alive(self.log_panel):
+            panel = self.log_panel
+            for line in list(state["log"]):
+                panel.append(line)
+
+        for index, stage_state in enumerate(state.get("stages", [])):
+            self._set_stage(index, stage_state, record=False)
 
     # --------------------------------------------------------
     # Japanese pipeline
@@ -3132,7 +3235,6 @@ class Onkoku(tk.Tk):
             return
 
         self._reset_stages()
-        self._apply_progress(0, "启动…")
 
         self._launch(
             "日语字幕",
@@ -3176,8 +3278,6 @@ class Onkoku(tk.Tk):
         if self.selected_mkv is None:
             messagebox.showwarning("提示", "请先选择日语字幕 MKV。")
             return
-
-        self._apply_progress(0, "启动…")
 
         self._launch(
             "字幕翻译",

@@ -43,7 +43,7 @@ REQUIRED = [
         "sha256": "5c3fe0b1408a5ceb0143184ef247b11b579c525f4b02b060e6c851bb76fef1a4",
         "label": "1.8B · Q8_0",
         "tier": "CPU",
-        "note": "没有可用的独显",
+        "note": "纯 CPU 也能跑，只是慢",
     },
     {
         "key": "small_q4",
@@ -54,7 +54,7 @@ REQUIRED = [
         "sha256": "dc5f44fcf1fa496ee7ad725982c0c8c553a4de00259b53af84c4b89fb0c06699",
         "label": "1.8B · Q4_K_M",
         "tier": "< 8GB",
-        "note": "显存不足 8GB",
+        "note": "体积最小，质量略降",
     },
     {
         "key": "q4",
