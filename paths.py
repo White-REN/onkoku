@@ -43,7 +43,16 @@ LEGACY_APP_DATA = Path.home() / "AppData" / "Local" / "SubtitleTool"
 # 运行库（ffmpeg / llama / whisper）随安装包分发，优先用程序目录里的；
 # 开发环境下程序目录没有 runtime/，自动回落到 %LOCALAPPDATA%。
 _BUNDLED_RUNTIME = APP_DIR / "runtime"
-RUNTIME_DIR = _BUNDLED_RUNTIME if _BUNDLED_RUNTIME.exists() else APP_DATA / "runtime"
+
+# 源码运行时的覆盖开关：开发机上 runtime/ 往往在安装目录里
+_RUNTIME_OVERRIDE = os.environ.get("ONKOKU_RUNTIME_DIR")
+
+if _RUNTIME_OVERRIDE:
+    RUNTIME_DIR = Path(_RUNTIME_OVERRIDE)
+else:
+    RUNTIME_DIR = (
+        _BUNDLED_RUNTIME if _BUNDLED_RUNTIME.exists() else APP_DATA / "runtime"
+    )
 
 FFMPEG_DIR = RUNTIME_DIR / "ffmpeg"
 LLAMA_DIR = RUNTIME_DIR / "llama"
@@ -51,7 +60,14 @@ WHISPER_DIR = RUNTIME_DIR / "whisper"
 
 # 字幕模型（whisper + VAD）随安装包分发
 _BUNDLED_MODELS = APP_DIR / "models"
-BUNDLED_MODEL_DIR = _BUNDLED_MODELS if _BUNDLED_MODELS.exists() else APP_DATA / "models"
+_MODEL_OVERRIDE = os.environ.get("ONKOKU_MODEL_DIR")
+
+if _MODEL_OVERRIDE:
+    BUNDLED_MODEL_DIR = Path(_MODEL_OVERRIDE)
+else:
+    BUNDLED_MODEL_DIR = (
+        _BUNDLED_MODELS if _BUNDLED_MODELS.exists() else APP_DATA / "models"
+    )
 
 # 翻译模型体积太大，不打进安装包，首次启动时下载到这里
 USER_MODEL_DIR = APP_DATA / "models"

@@ -1475,7 +1475,45 @@ HALLUCINATIONS = {
     "チャンネル登録よろしくお願いします",
     "字幕は自動生成されています",
     "自動字幕",
+    # whisper 偶尔漏字，写成「ご視ありがとうございました」也要拦住
+    "ご視ありがとうございました",
+    "ご視ありがとうございます",
 }
+
+
+# 贴在真实对白后面的幻听尾巴，比如「一緒に暮らそうよご視聴」。
+# 整条删会误伤对白，只砍尾巴。
+HALLUCINATION_TAILS = (
+    "ご視聴ありがとう",
+    "ご視ありがとう",
+    "視聴ありがとう",
+    "ご視聴",
+)
+
+
+def strip_hallucination_tail(text):
+    """去掉贴在真对白两端之一的幻听片段。
+
+    「一緒に暮らそうよご視聴」是尾巴，「ご視聴ありがとうこれは軽流なんです」
+    是脑袋，两种都要处理，但只砍片段本身，保留真对白。
+    """
+    for tail in HALLUCINATION_TAILS:
+        index = text.rfind(tail)
+
+        if index > 0 and len(text[:index].strip()) >= 2:
+            text = text[:index].strip()
+
+    for tail in HALLUCINATION_TAILS:
+        index = text.find(tail)
+
+        if index == 0:
+            rest = text[len(tail):].strip()
+
+            # 只剩「ございました」这种残渣时别剥，交给整条幻听判定处理
+            if len(rest) >= 4:
+                text = rest
+
+    return text
 
 
 def is_hallucination(text):
@@ -1497,9 +1535,29 @@ def is_hallucination(text):
 
 
 def drop_hallucinations(subtitles):
-    kept = [s for s in subtitles if not is_hallucination(s["text"])]
+    kept = []
+    removed = 0
+    trimmed = 0
 
-    removed = len(subtitles) - len(kept)
+    for item in subtitles:
+        if is_hallucination(item["text"]):
+            removed += 1
+            continue
+
+        text = strip_hallucination_tail(item["text"])
+
+        if text != item["text"]:
+            item = {**item, "text": text}
+            trimmed += 1
+
+        if is_hallucination(item["text"]):
+            removed += 1
+            continue
+
+        kept.append(item)
+
+    if trimmed:
+        print(f"砍掉 {trimmed} 条贴在句尾的幻听片段")
 
     if removed:
         print(f"滤掉 {removed} 条幻听字幕")
