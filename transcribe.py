@@ -31,6 +31,11 @@ MODELS = paths.BUNDLED_MODEL_DIR
 
 VAD_MODEL = paths.VAD_MODEL
 
+# 音频前处理的滤镜。loudnorm 效果好但慢——两小时片子要多花 20 分钟；
+# speechnorm 快 20 倍但实测更差（漏检 15 vs 9），所以还是用它。
+# 置空字符串可以关掉，方便对照。
+AUDIO_FILTER = "loudnorm=I=-16:TP=-1.5:LRA=11"
+
 WHISPER_MODEL = paths.WHISPER_MODEL
 
 
@@ -50,7 +55,8 @@ def extract_full_audio(input_video):
         "-vn",
         # 响度归一化：轻声对白和背景音乐里的台词音量差得远，
         # 拉平之后 whisper 在安静段的退化明显减少。
-        "-af", "loudnorm=I=-16:TP=-1.5:LRA=11",
+        # 代价：两小时片子要多花 20 分钟（loudnorm 是逐样本浮点运算）。
+        *(["-af", AUDIO_FILTER] if AUDIO_FILTER else []),
         "-ar", "16000",
         "-ac", "1",
         "-c:a", "pcm_s16le",
@@ -96,6 +102,7 @@ def run_vad():
         "--vad-min-speech-duration-ms", "150",
         # 30 → 120ms：给短句多一点上下文，whisper 判断更准
         "-vp", "120",
+
     ]
 
     result = subprocess.run(
