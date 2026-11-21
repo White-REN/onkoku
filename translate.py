@@ -23,6 +23,75 @@ def load_config():
     ) as f:
         return json.load(f)
 
+# 识别不可靠的行不送翻译：模型会把「クリプトスティングチュース」这种乱码
+# 编成一句通顺的中文，用户根本看不出是假的。留个标记，最后统一剔除。
+UNRELIABLE_MARK = "__skip__"
+
+UNRELIABLE_FRAGMENTS = (
+    "ご視", "ご聴", "視聴ありがとう", "チャンネル登録",
+)
+
+
+def is_unreliable(text, seconds):
+    """判断这条日语可不可信。
+
+    三类：整句只有一两个字（「ん」「え」）、同一片段复读、以及 whisper
+    的固定幻听。
+    """
+
+    core = re.sub(r"[\s、。，．!?！？「」『』…♪〜~・]", "", text)
+
+    if len(core) <= 2:
+        return True
+
+    # 整条都是长片假名（10 字以上、没有助词）：正常日语对白不会这么写，
+    # 实测全片 1348 条里只有 2 条命中，都是 ASR 乱码。
+    if len(core) >= 10 and re.fullmatch(r"[ァ-ヴー・]+", core):
+        return True
+
+    for size in (2, 3, 4, 5):
+        for start in range(len(core) - size * 3 + 1):
+            if core[start:start + size] * 3 in core:
+                return True
+
+    return any(fragment in core for fragment in UNRELIABLE_FRAGMENTS)
+
+
+def timeline_seconds(timeline):
+    """'00:01:02,500 --> 00:01:05,000' → (62.5, 65.0)"""
+
+    match = re.match(
+        r"(\d+):(\d+):(\d+)[,.](\d+)\s*-->\s*(\d+):(\d+):(\d+)[,.](\d+)",
+        timeline,
+    )
+
+    if not match:
+        return None
+
+    h1, m1, s1, ms1, h2, m2, s2, ms2 = (int(g) for g in match.groups())
+
+    return (
+        h1 * 3600 + m1 * 60 + s1 + ms1 / 1000,
+        h2 * 3600 + m2 * 60 + s2 + ms2 / 1000,
+    )
+
+
+def format_timeline(start, end):
+    def one(value):
+        hours = int(value // 3600)
+        minutes = int(value % 3600 // 60)
+        seconds = int(value % 60)
+        millis = int(round((value - int(value)) * 1000))
+
+        if millis == 1000:
+            seconds += 1
+            millis = 0
+
+        return f"{hours:02d}:{minutes:02d}:{seconds:02d},{millis:03d}"
+
+    return f"{one(start)} --> {one(end)}"
+
+
 def build_prompt(text, previous_ja=None, previous_zh=None):
     """带上一条日语/译文作为上下文。
 
@@ -262,6 +331,118 @@ def resume_prefix(blocks, output_file):
     return done
 
 
+SPLIT_LIMIT = 24
+SPLIT_PUNCT = "，。、？！…—；："
+
+
+def split_text(text, limit=SPLIT_LIMIT):
+    """把一段过长的中文切成若干不超过 limit 的片段。
+
+    切点优先落在标点之后，并尽量靠近中点；两半都不能太短，否则会出现
+    「。」单独成一行这种没法读的效果。
+    """
+
+    pieces = [text]
+    result = []
+
+    while pieces:
+        current = pieces.pop(0)
+
+        if len(current) <= limit:
+            result.append(current)
+            continue
+
+        candidates = [
+            index for index in range(4, len(current) - 3)
+            if current[index - 1] in SPLIT_PUNCT
+        ]
+
+        cut = min(candidates, key=lambda i: abs(i - len(current) / 2)) if candidates else len(current) // 2
+
+        left, right = current[:cut].strip(), current[cut:].strip()
+
+        if not left or not right:
+            result.append(current)
+            continue
+
+        pieces = [left, right] + pieces
+
+    return result
+
+
+def finalize_srt(output_file, limit=SPLIT_LIMIT):
+    """翻译收尾：去掉跳过的行，把过长的中文切成两条或多条。
+
+    时间按字数比例分配，保证每条的阅读速度一致。
+    """
+
+    try:
+        blocks = parse_blocks(
+            output_file.read_text(encoding="utf-8-sig")
+        )
+    except (OSError, UnicodeDecodeError):
+        return 0, 0
+
+    kept = []
+    dropped = 0
+
+    for number, timeline, body in blocks:
+        if body.strip() == UNRELIABLE_MARK:
+            dropped += 1
+            continue
+        kept.append([number, timeline, body])
+
+    result = []
+    split_count = 0
+
+    for number, timeline, body in kept:
+
+        text = body.strip()
+
+        if len(text) <= limit or not text:
+            result.append([number, timeline, body])
+            continue
+
+        span = timeline_seconds(timeline)
+
+        if not span:
+            result.append([number, timeline, body])
+            continue
+
+        pieces = split_text(text, limit)
+
+        if len(pieces) < 2:
+            result.append([number, timeline, body])
+            continue
+
+        start, end = span
+        total_chars = sum(len(piece) for piece in pieces)
+        cursor = start
+
+        for index, piece in enumerate(pieces):
+            share = (end - start) * (len(piece) / total_chars)
+
+            if index == len(pieces) - 1:
+                piece_end = end
+            else:
+                piece_end = cursor + share
+
+            result.append([
+                number,
+                format_timeline(cursor, piece_end),
+                piece,
+            ])
+            cursor = piece_end
+
+        split_count += 1
+
+    with output_file.open("w", encoding="utf-8") as handle:
+        for index, (number, timeline, body) in enumerate(result, 1):
+            handle.write(f"{index}\n{timeline}\n{body}\n\n")
+
+    return dropped, split_count
+
+
 def translate_srt(input_file):
 
     input_file = Path(input_file)
@@ -304,6 +485,7 @@ def translate_srt(input_file):
 
     if done >= total:
         print("中文字幕已经完整，不需要重翻")
+        finalize_srt(output_file)
         return output_file
 
     output_file.parent.mkdir(
@@ -326,6 +508,27 @@ def translate_srt(input_file):
             if not subtitle_text:
                 handle.write(f"{number}\n{timeline}\n\n")
                 handle.flush()
+                continue
+
+            span = timeline_seconds(timeline)
+            duration = (span[1] - span[0]) if span else 3.0
+
+            if is_unreliable(subtitle_text, duration):
+                print(
+                    f"[{index + 1}/{total}] "
+                    f"{subtitle_text}  → 识别不可靠，跳过"
+                )
+
+                handle.write(
+                    f"{number}\n{timeline}\n{UNRELIABLE_MARK}\n\n"
+                )
+                handle.flush()
+
+                print(
+                    f"[TRANSLATE_PROGRESS] {index + 1}/{total}",
+                    flush=True
+                )
+
                 continue
 
             print(
@@ -360,6 +563,14 @@ def translate_srt(input_file):
                 f"{number}\n{timeline}\n{translated}\n\n"
             )
             handle.flush()
+
+    dropped, split_count = finalize_srt(output_file)
+
+    if dropped:
+        print(f"剔除 {dropped} 条识别不可靠的译文")
+
+    if split_count:
+        print(f"切开 {split_count} 条过长的字幕")
 
     print()
     print("=" * 50)
