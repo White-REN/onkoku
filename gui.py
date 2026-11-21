@@ -44,7 +44,7 @@ FONT_UI = "Microsoft YaHei UI"
 FONT_MONO = "Consolas"
 
 APP_TITLE = "Onkoku"
-APP_VERSION = "1.2.14"
+APP_VERSION = "1.2.15"
 
 RADIUS = 10       # 卡片
 RADIUS_CTRL = 6   # 控件

@@ -33,28 +33,32 @@ UNRELIABLE_FRAGMENTS = (
 
 
 def is_unreliable(text, seconds):
-    """判断这条日语可不可信。
+    """判断这条日语能不能交给翻译。
 
-    三类：整句只有一两个字（「ん」「え」）、同一片段复读、以及 whisper
-    的固定幻听。
+    只认「肯定不是人话」的三种情况。刻意不按复读判：真实对白里
+    「待って待って」「そうそうそうそう」「いやいやいや」满地都是，
+    按复读判会把正常台词一起删掉（实测 39 条里误杀 34 条）。
     """
 
     core = re.sub(r"[\s、。，．!?！？「」『』…♪〜~・]", "", text)
 
-    if len(core) <= 2:
+    if not core:
         return True
 
-    # 整条都是长片假名（10 字以上、没有助词）：正常日语对白不会这么写，
-    # 实测全片 1348 条里只有 2 条命中，都是 ASR 乱码。
+    # 1) whisper 的固定幻听
+    if any(fragment in core for fragment in UNRELIABLE_FRAGMENTS):
+        return True
+
+    # 2) 整条都是长片假名：正常对白不会这么写
+    #    全片 1348 条只命中 2 条，都是 ASR 乱码
     if len(core) >= 10 and re.fullmatch(r"[ァ-ヴー・]+", core):
         return True
 
-    for size in (2, 3, 4, 5):
-        for start in range(len(core) - size * 3 + 1):
-            if core[start:start + size] * 3 in core:
-                return True
+    # 3) 完全不含日文字符（假名/汉字），比如 whisper 吐出的「memememe」
+    if len(core) >= 3 and not re.search(r"[ぁ-んァ-ヴ一-龥]", core):
+        return True
 
-    return any(fragment in core for fragment in UNRELIABLE_FRAGMENTS)
+    return False
 
 
 def timeline_seconds(timeline):
