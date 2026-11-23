@@ -31,6 +31,11 @@ MODELS = paths.BUNDLED_MODEL_DIR
 
 VAD_MODEL = paths.VAD_MODEL
 
+# 音频前处理的滤镜。loudnorm 效果好但慢——两小时片子要多花 20 分钟；
+# speechnorm 快 20 倍但实测更差（漏检 15 vs 9），所以还是用它。
+# 置空字符串可以关掉，方便对照。
+AUDIO_FILTER = "loudnorm=I=-16:TP=-1.5:LRA=11"
+
 WHISPER_MODEL = paths.WHISPER_MODEL
 
 
@@ -48,6 +53,10 @@ def extract_full_audio(input_video):
         "-y",
         "-i", str(input_video),
         "-vn",
+        # 响度归一化：轻声对白和背景音乐里的台词音量差得远，
+        # 拉平之后 whisper 在安静段的退化明显减少。
+        # 代价：两小时片子要多花 20 分钟（loudnorm 是逐样本浮点运算）。
+        *(["-af", AUDIO_FILTER] if AUDIO_FILTER else []),
         "-ar", "16000",
         "-ac", "1",
         "-c:a", "pcm_s16le",
@@ -86,6 +95,14 @@ def run_vad():
         str(VAD_EXE),
         "-vm", str(VAD_MODEL),
         "-f", str(AUDIO),
+        # 0.50 → 0.35：背景音乐下的轻声对白原来被当成静音
+        "-vt", "0.35",
+        # 250 → 150ms：补回「Thanks.」「Pardon me.」这类半秒插话。
+        # 注意：这个 build 不认短参数 -vspd，只能用长参数名。
+        "--vad-min-speech-duration-ms", "150",
+        # 30 → 120ms：给短句多一点上下文，whisper 判断更准
+        "-vp", "120",
+
     ]
 
     result = subprocess.run(
@@ -96,6 +113,10 @@ def run_vad():
         errors="replace",
         creationflags=paths.quiet_flags(),
     )
+
+    if result.returncode != 0:
+        print(result.stderr[-800:])
+        raise RuntimeError("Silero VAD 执行失败")
 
     segments = []
 
@@ -255,6 +276,9 @@ def extract_audio(start_ms, end_ms, output_file):
         "-ss", str(start_seconds),
         "-i", str(AUDIO),
         "-t", str(duration_seconds),
+    ]
+
+    cmd += [
         "-ar", "16000",
         "-ac", "1",
         "-c:a", "pcm_s16le",
