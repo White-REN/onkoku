@@ -264,49 +264,7 @@ def build_windows(
 # 4. 提取音频窗口
 # =========================
 
-# 中置声道重跑：实测在这部片子上没赢过默认混音（10 次触发 0 次采纳），
-# 默认关闭。留着开关，换素材可以再验。
-ENABLE_CENTER_RETRY = False
-
-_HAS_CENTER = None
-
-
-def source_has_center(input_video):
-    """判断源音轨是不是 5.1/7.1——只有多声道才谈得上「单独取中置」。
-
-    对白在 5.1 里几乎都压在中置声道，左右声道主要是音乐和音效。
-    把中置单独拿出来，等于免费做了一次人声分离。
-    """
-
-    global _HAS_CENTER
-
-    if _HAS_CENTER is not None:
-        return _HAS_CENTER
-
-    result = subprocess.run(
-        [str(FFMPEG), "-hide_banner", "-i", str(input_video)],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        creationflags=paths.quiet_flags(),
-    )
-
-    _HAS_CENTER = any(
-        "Audio:" in line and ("5.1" in line or "7.1" in line)
-        for line in result.stderr.splitlines()
-    )
-
-    print(
-        "音轨布局：5.1，可单独取中置"
-        if _HAS_CENTER
-        else "音轨布局：立体声/单声道，不做声道处理"
-    )
-
-    return _HAS_CENTER
-
-
-def extract_audio(start_ms, end_ms, output_file, center=False):
+def extract_audio(start_ms, end_ms, output_file):
     duration_ms = end_ms - start_ms
 
     start_seconds = start_ms / 1000
@@ -319,9 +277,6 @@ def extract_audio(start_ms, end_ms, output_file, center=False):
         "-i", str(AUDIO),
         "-t", str(duration_seconds),
     ]
-
-    if center:
-        cmd += ["-af", "pan=mono|c0=FC"]
 
     cmd += [
         "-ar", "16000",
@@ -347,48 +302,6 @@ def extract_audio(start_ms, end_ms, output_file, center=False):
 # =========================
 # 5. Whisper
 # =========================
-
-def transcript_text(json_path):
-    try:
-        data = json.loads(Path(json_path).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return ""
-
-    return "".join(
-        (segment.get("text") or "").strip()
-        for segment in data.get("transcription", [])
-    )
-
-
-def looks_degenerate(text, seconds):
-    """明显坏掉的识别：整窗几乎没字，或者同一片段复读三遍。"""
-
-    if not text:
-        return False
-
-    rate = len(text) / max(0.5, seconds)
-    unique = len(set(text)) / len(text)
-
-    if rate < 0.35 and unique < 0.7:
-        return True
-
-    for size in (2, 3, 4, 5):
-        for start in range(len(text) - size * 3 + 1):
-            if text[start:start + size] * 3 in text:
-                return True
-
-    return False
-
-
-def transcript_score(text, seconds):
-    if not text:
-        return 0.0
-
-    rate = len(text) / max(0.5, seconds)
-    unique = len(set(text)) / len(text)
-
-    return round(min(1.0, rate / 4.0) * (0.5 + 0.5 * unique), 3)
-
 
 def run_whisper(audio_file, output_prefix):
 
@@ -541,10 +454,6 @@ if __name__ == "__main__":
 
     extract_full_audio(input_video)
 
-    # 只有 5.1/7.1 才谈得上取中置；立体声直接跳过
-    if ENABLE_CENTER_RETRY:
-        source_has_center(input_video)
-
     # ---------------------
     # VAD
     # ---------------------
@@ -664,53 +573,6 @@ if __name__ == "__main__":
             audio_file,
             output_prefix,
         )
-
-        seconds = max(0.5, (end - start) / 1000)
-        text = transcript_text(json_file)
-
-        if ENABLE_CENTER_RETRY and _HAS_CENTER and looks_degenerate(text, seconds):
-            print("识别退化，改用中置声道重跑…")
-
-            center_wav = audio_file.with_name(audio_file.stem + "_fc.wav")
-            alt_prefix = output_prefix.with_name(output_prefix.name + "_alt")
-
-            try:
-                extract_audio(start, end, center_wav, center=True)
-                alt_json = run_whisper(center_wav, alt_prefix)
-                alt_text = transcript_text(alt_json)
-
-                # 两道闸：备选自己不能是复读垃圾，而且要比原结果明显更好。
-                # 只看字数会把「おつまい:おつまい:おつま」这种当成品收进来。
-                better = (
-                    not looks_degenerate(alt_text, seconds)
-                    and transcript_score(alt_text, seconds)
-                    > transcript_score(text, seconds) * 1.3
-                )
-
-                if better:
-                    Path(alt_json).replace(json_file)
-                    print("  中置声道更干净，采用")
-                else:
-                    print("  中置声道没明显改善，保留原结果")
-
-            except Exception as exc:
-                print(f"  中置声道重跑失败：{exc}")
-
-            finally:
-                for leftover in (center_wav,):
-                    if leftover.exists():
-                        try:
-                            leftover.unlink()
-                        except OSError:
-                            pass
-
-                for suffix in (".json", ".srt", ".txt", ".vtt", ".csv"):
-                    leftover = Path(str(alt_prefix) + suffix)
-                    if leftover.exists():
-                        try:
-                            leftover.unlink()
-                        except OSError:
-                            pass
 
         print(
             f"JSON：{json_file}"
