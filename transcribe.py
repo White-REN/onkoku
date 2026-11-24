@@ -1,4 +1,8 @@
 from pathlib import Path
+import os
+import socket
+import time
+import urllib.request
 import subprocess
 import re
 import json
@@ -35,6 +39,19 @@ VAD_MODEL = paths.VAD_MODEL
 # speechnorm 快 20 倍但实测更差（漏检 15 vs 9），所以还是用它。
 # 置空字符串可以关掉，方便对照。
 AUDIO_FILTER = "loudnorm=I=-16:TP=-1.5:LRA=11"
+
+# 单个窗口的上限。窗口越长，whisper-cli 的启动次数越少（每次启动要重传模型），
+# 但把相邻的对白糊成一条的风险也越高。12 秒是准确率与启动开销的折中。
+WINDOW_MAX_MS = int(os.environ.get("ONKOKU_WINDOW_MS", "12000"))
+
+# whisper-server：模型加载一次、常驻显存，每个窗口只做编码解码。
+# 用 whisper-cli 的话每个窗口都要重传 1.6GB 模型（实测 1.9 秒 × 1135 窗口
+# ≈ 36 分钟，占全片一半时间）。
+WHISPER_SERVER = WHISPER_EXE.with_name("whisper-server.exe")
+SERVER_PORT = int(os.environ.get("ONKOKU_SERVER_PORT", "8199"))
+SERVER_URL = f"http://127.0.0.1:{SERVER_PORT}/inference"
+
+_server_process = None
 
 WHISPER_MODEL = paths.WHISPER_MODEL
 
@@ -223,7 +240,7 @@ def fill_gaps(segments, min_gap_ms=8000, chunk_ms=20000):
 def build_windows(
     segments,
     context_pad_ms=2000,
-    max_window_ms=12000,
+    max_window_ms=WINDOW_MAX_MS,
 ):
     windows = []
 
@@ -303,7 +320,151 @@ def extract_audio(start_ms, end_ms, output_file):
 # 5. Whisper
 # =========================
 
+def server_available():
+    """能不能用常驻服务。没有 whisper-server.exe 就退回逐窗口起进程。"""
+
+    if os.environ.get("ONKOKU_NO_SERVER"):
+        return False
+
+    return WHISPER_SERVER.exists()
+
+
+def start_whisper_server():
+    """拉起 whisper-server 并等到端口可连。失败返回 False，调用方退回 CLI。"""
+
+    global _server_process
+
+    if _server_process and _server_process.poll() is None:
+        return True
+
+    command = [
+        str(WHISPER_SERVER),
+        "-m", str(WHISPER_MODEL),
+        "-l", "ja",
+        "-t", "8",
+        "--port", str(SERVER_PORT),
+    ]
+
+    print("启动常驻识别服务（模型只加载一次）…")
+
+    _server_process = subprocess.Popen(
+        command,
+        cwd=str(WHISPER_SERVER.parent),
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        creationflags=paths.quiet_flags(),
+    )
+
+    deadline = time.time() + 180
+
+    while time.time() < deadline:
+
+        if _server_process.poll() is not None:
+            print("常驻服务启动失败，退回逐窗口模式")
+            return False
+
+        try:
+            with socket.create_connection(("127.0.0.1", SERVER_PORT), timeout=1):
+                print("常驻识别服务就绪")
+                return True
+
+        except OSError:
+            time.sleep(0.5)
+
+    print("常驻服务等待超时，退回逐窗口模式")
+    return False
+
+
+def stop_whisper_server():
+
+    global _server_process
+
+    if _server_process and _server_process.poll() is None:
+        _server_process.terminate()
+
+        try:
+            _server_process.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            _server_process.kill()
+
+    _server_process = None
+
+
+def run_whisper_server(audio_file, output_prefix):
+    """把窗口音频发给常驻服务，把结果写成和 whisper-cli 一样的 JSON。"""
+
+    boundary = "----onkokuformboundary"
+
+    payload = b""
+
+    def field(name, value):
+        return (
+            f"--{boundary}\r\n"
+            f'Content-Disposition: form-data; name="{name}"\r\n\r\n'
+            f"{value}\r\n"
+        ).encode("utf-8")
+
+    payload += (
+        f"--{boundary}\r\n"
+        f'Content-Disposition: form-data; name="file"; filename="window.wav"\r\n'
+        f"Content-Type: audio/wav\r\n\r\n"
+    ).encode("utf-8")
+    payload += Path(audio_file).read_bytes() + b"\r\n"
+    payload += field("response_format", "verbose_json")
+    payload += field("language", "ja")
+    payload += field("temperature", "0")
+    payload += f"--{boundary}--\r\n".encode("utf-8")
+
+    request = urllib.request.Request(
+        SERVER_URL,
+        data=payload,
+        headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+    )
+
+    with urllib.request.urlopen(request, timeout=300) as response:
+        result = json.loads(response.read().decode("utf-8"))
+
+    segments = []
+
+    for segment in result.get("segments", []):
+
+        text = (segment.get("text") or "").strip()
+
+        if not text:
+            continue
+
+        start_ms = int(round(segment.get("start", 0) * 1000))
+        end_ms = int(round(segment.get("end", 0) * 1000))
+
+        segments.append({
+            "timestamps": {
+                "from": ms_to_stamp(start_ms),
+                "to": ms_to_stamp(end_ms),
+            },
+            "offsets": {"from": start_ms, "to": end_ms},
+            "text": text,
+        })
+
+    json_file = Path(str(output_prefix) + ".json")
+    json_file.write_text(
+        json.dumps({"transcription": segments}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+
+    return json_file
+
+
+def ms_to_stamp(ms):
+    hours, rest = divmod(ms, 3600000)
+    minutes, rest = divmod(rest, 60000)
+    seconds, millis = divmod(rest, 1000)
+    return f"{hours:02d}:{minutes:02d}:{seconds:02d},{millis:03d}"
+
+
 def run_whisper(audio_file, output_prefix):
+
+    if server_available() and start_whisper_server():
+        return run_whisper_server(audio_file, output_prefix)
 
     cmd = [
         str(WHISPER_EXE),
@@ -371,8 +532,17 @@ def prepare_job(input_video, windows):
     视频或者算法变了，窗口序号对应的音频就不一样了。这种情况下宁可从零
     重来，也不能把上一个视频的结果拼到这个视频上。
     """
+    # 模型也要进签名：换了模型却命中旧缓存，会静默沿用上一个模型的结果
+    # （实测踩过一次，171 条的 1.5B 结果被当成 turbo 的跑完结果）。
+    try:
+        model_stat = WHISPER_MODEL.stat()
+        model_id = [WHISPER_MODEL.name, model_stat.st_size]
+    except OSError:
+        model_id = [WHISPER_MODEL.name, 0]
+
     signature = {
         "input": str(Path(input_video).resolve()),
+        "model": model_id,
         "windows": [list(window) for window in windows],
     }
 
@@ -504,7 +674,7 @@ if __name__ == "__main__":
     windows = build_windows(
         merged,
         context_pad_ms=2000,
-        max_window_ms=12000,
+        max_window_ms=WINDOW_MAX_MS,
     )
 
     print(
@@ -634,6 +804,8 @@ if __name__ == "__main__":
 
     print()
     print(f"Manifest：{MANIFEST_FILE}")
+
+    stop_whisper_server()
 
     print()
     print("=== 转录完成 ===")
