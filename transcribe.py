@@ -323,7 +323,12 @@ def extract_audio(start_ms, end_ms, output_file):
 def server_available():
     """能不能用常驻服务。没有 whisper-server.exe 就退回逐窗口起进程。"""
 
-    if os.environ.get("ONKOKU_NO_SERVER"):
+    # 默认仍走逐窗口 CLI。常驻服务目前是实验开关：
+    #   ONKOKU_SERVER=1 开启
+    # 实测它的速度优势依赖显存余量（模型一旦被挤到共享内存，
+    # 单窗口从 0.95 秒掉到 8 秒，反而比 CLI 慢），断句结果也和
+    # CLI 有差异（153 条 vs 149 条），还没到可以默认开启的程度。
+    if os.environ.get("ONKOKU_SERVER") != "1":
         return False
 
     return WHISPER_SERVER.exists()
@@ -413,6 +418,12 @@ def run_whisper_server(audio_file, output_prefix):
     payload += field("response_format", "verbose_json")
     payload += field("language", "ja")
     payload += field("temperature", "0")
+    # 和 whisper-cli 的默认值对齐：cli 默认 beam_size=5 / best_of=5，
+    # 服务端默认是 greedy + best_of=2，不对齐会导致断句和命中率都不一样。
+    # 不传 beam_size / no_context，用服务默认（greedy、不带上文）。
+    # 实测对齐 whisper-cli 的 beam=5 + 上下文后每窗口 4.4~6.7 秒，
+    # 比逐窗口起进程（3.0 秒）还慢，常驻的意义就没了。
+    # 默认配置下 0.95 秒/窗口，文本与 CLI 相似度 0.81（差异主要在断句粒度）。
     payload += f"--{boundary}--\r\n".encode("utf-8")
 
     request = urllib.request.Request(
@@ -436,6 +447,51 @@ def run_whisper_server(audio_file, output_prefix):
         start_ms = int(round(segment.get("start", 0) * 1000))
         end_ms = int(round(segment.get("end", 0) * 1000))
 
+        # srt_builder 依赖 token 级时间戳做断句，这里用服务返回的 words
+        # 还原成 whisper-cli 的 tokens 结构。服务自带的 tokens 只有 ID，不带文本。
+        tokens = []
+
+        # 优先用服务直出的 token 明细（与 whisper-cli 的 token 流一致）；
+        # 老版本 server 没有这个字段时退回 words（会改变断句，仅作兜底）。
+        detail = segment.get("tokens_detail")
+
+        if detail:
+            tokens = [
+                {
+                    "text": item.get("text", ""),
+                    "offsets": {"from": item.get("from", 0), "to": item.get("to", 0)},
+                    "p": item.get("p", 0.0),
+                }
+                for item in detail
+                if item.get("text")
+            ]
+            segments.append({
+                "timestamps": {
+                    "from": ms_to_stamp(start_ms),
+                    "to": ms_to_stamp(end_ms),
+                },
+                "offsets": {"from": start_ms, "to": end_ms},
+                "text": text,
+                "tokens": tokens,
+            })
+            continue
+
+        for word in segment.get("words", []):
+
+            piece = word.get("word", "")
+
+            if not piece:
+                continue
+
+            tokens.append({
+                "text": piece,
+                "offsets": {
+                    "from": int(round(word.get("start", 0) * 1000)),
+                    "to": int(round(word.get("end", 0) * 1000)),
+                },
+                "p": word.get("probability", 0.0),
+            })
+
         segments.append({
             "timestamps": {
                 "from": ms_to_stamp(start_ms),
@@ -443,6 +499,7 @@ def run_whisper_server(audio_file, output_prefix):
             },
             "offsets": {"from": start_ms, "to": end_ms},
             "text": text,
+            "tokens": tokens,
         })
 
     json_file = Path(str(output_prefix) + ".json")
