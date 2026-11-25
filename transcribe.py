@@ -328,12 +328,10 @@ def extract_audio(start_ms, end_ms, output_file):
 def server_available():
     """能不能用常驻服务。没有 whisper-server.exe 就退回逐窗口起进程。"""
 
-    # 默认仍走逐窗口 CLI。常驻服务目前是实验开关：
-    #   ONKOKU_SERVER=1 开启
-    # 实测它的速度优势依赖显存余量（模型一旦被挤到共享内存，
-    # 单窗口从 0.95 秒掉到 8 秒，反而比 CLI 慢），断句结果也和
-    # CLI 有差异（153 条 vs 149 条），还没到可以默认开启的程度。
-    if os.environ.get("ONKOKU_SERVER") != "1":
+    # 默认开启。换到 1GB 的量化模型后，显存压力不再是问题
+    # （之前 1.6GB 会被挤到共享内存，单窗口 0.95 秒掉到 8 秒）。
+    # 需要退回逐窗口 CLI 时设 ONKOKU_NO_SERVER=1。
+    if os.environ.get("ONKOKU_NO_SERVER"):
         return False
 
     return WHISPER_SERVER.exists()

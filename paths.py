@@ -89,7 +89,7 @@ WHISPER_EXE = WHISPER_DIR / "whisper-cli.exe"
 WHISPER_VAD_EXE = WHISPER_DIR / "whisper-vad-speech-segments.exe"
 
 VAD_MODEL = BUNDLED_MODEL_DIR / "ggml-silero-v6.2.0.bin"
-WHISPER_MODEL = BUNDLED_MODEL_DIR / "ggml-large-v3-turbo.bin"
+WHISPER_MODEL = BUNDLED_MODEL_DIR / "ggml-ja-1.5b-q5_0.bin"
 
 PIPELINE_SCRIPTS = (
     "main.py",
