@@ -48,8 +48,13 @@ WINDOW_MAX_MS = int(os.environ.get("ONKOKU_WINDOW_MS", "12000"))
 # 用 whisper-cli 的话每个窗口都要重传 1.6GB 模型（实测 1.9 秒 × 1135 窗口
 # ≈ 36 分钟，占全片一半时间）。
 WHISPER_SERVER = WHISPER_EXE.with_name("whisper-server.exe")
-SERVER_PORT = int(os.environ.get("ONKOKU_SERVER_PORT", "8199"))
-SERVER_URL = f"http://127.0.0.1:{SERVER_PORT}/inference"
+SERVER_PORT = int(os.environ.get("ONKOKU_SERVER_PORT", "0"))
+
+# 固定端口有个坑：上一次的 server 没退干净时，新进程绑不上端口，而
+# 「端口能连上」的检查会通过——结果是静默复用旧进程，用的是旧模型。
+# 实测踩过一次：换了 q5 模型却跑出和 turbo 一模一样的结果。
+# 所以默认让系统分配空闲端口，只在这个端口上说话。
+SERVER_URL = ""
 
 _server_process = None
 
@@ -334,21 +339,33 @@ def server_available():
     return WHISPER_SERVER.exists()
 
 
+def pick_free_port():
+    """让系统分配一个空闲端口，避免撞上残留的 whisper-server。"""
+
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
 def start_whisper_server():
     """拉起 whisper-server 并等到端口可连。失败返回 False，调用方退回 CLI。"""
 
-    global _server_process
+    global _server_process, SERVER_URL
 
     if _server_process and _server_process.poll() is None:
         return True
+
+    port = SERVER_PORT or pick_free_port()
 
     command = [
         str(WHISPER_SERVER),
         "-m", str(WHISPER_MODEL),
         "-l", "ja",
         "-t", "8",
-        "--port", str(SERVER_PORT),
+        "--port", str(port),
     ]
+
+    SERVER_URL = f"http://127.0.0.1:{port}/inference"
 
     print("启动常驻识别服务（模型只加载一次）…")
 
@@ -369,7 +386,7 @@ def start_whisper_server():
             return False
 
         try:
-            with socket.create_connection(("127.0.0.1", SERVER_PORT), timeout=1):
+            with socket.create_connection(("127.0.0.1", port), timeout=1):
                 print("常驻识别服务就绪")
                 return True
 
