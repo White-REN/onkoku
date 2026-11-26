@@ -44,7 +44,7 @@ FONT_UI = "Microsoft YaHei UI"
 FONT_MONO = "Consolas"
 
 APP_TITLE = "Onkoku"
-APP_VERSION = "1.4.0"
+APP_VERSION = "1.4.1"
 
 RADIUS = 10       # 卡片
 RADIUS_CTRL = 6   # 控件
@@ -1638,6 +1638,10 @@ class Onkoku(tk.Tk):
         self.model_size = None
         self._model_popup = None
 
+        # 翻译引擎的状态得在页面构建之前就绪：界面在设置页，
+        # 但翻译流程随时会读这几个变量（用户可能一次都没打开过设置页）。
+        self._init_engine_state()
+
         self._queue = queue.Queue()
         self._pump_id = None
         self._page_anim = None
@@ -1670,6 +1674,19 @@ class Onkoku(tk.Tk):
             pass
 
         self.update_idletasks()
+
+    def _init_engine_state(self):
+        config = self._read_config().setdefault("translation", {})
+
+        self.engine_var = tk.StringVar(value=config.get("engine", "local"))
+        self.model_var = tk.StringVar(
+            value=config.get("model", "Hy-MT2-7B-Q4_K_M.gguf")
+        )
+        self.api_url_var = tk.StringVar(
+            value=config.get("api_url", "http://127.0.0.1:8080/v1/chat/completions")
+        )
+        self.api_key_var = tk.StringVar(value=config.get("api_key", ""))
+        self.api_model_var = tk.StringVar(value=config.get("api_model", ""))
 
     def _check_models(self):
         if self.busy or not self.winfo_exists():
@@ -2426,6 +2443,37 @@ class Onkoku(tk.Tk):
         Btn(row, "管理", self._open_model_dialog, style="standard",
             height=26, padx=14, bg=LAYER).pack(side="right")
 
+        # ---------------- 翻译引擎 ----------------
+        engine_card = section("ENGINE", "TRANSLATION")
+
+        engine_head = tk.Frame(engine_card, bg=LAYER)
+        engine_head.pack(fill="x")
+
+        self.segmented = Segmented(
+            engine_head,
+            [("local", "LOCAL"), ("api", "API")],
+            self.engine_var.get(),
+            self._engine_changed,
+            height=30,
+            width=200,
+            bg=LAYER,
+        )
+        self.segmented.pack(side="left")
+
+        self.engine_note = tk.Label(
+            engine_head, text="", bg=LAYER, fg=TEXT_3,
+            font=(FONT_MONO, 7), anchor="e",
+        )
+        self.engine_note.pack(side="right")
+
+        self.local_frame = tk.Frame(engine_card, bg=LAYER)
+        self.api_frame = tk.Frame(engine_card, bg=LAYER)
+
+        self._build_local_engine(self.local_frame)
+        self._build_api_engine(self.api_frame)
+
+        self._engine_changed(self.engine_var.get(), save=False)
+
         # ---------------- 存储 ----------------
         storage = section("STORAGE")
 
@@ -2629,9 +2677,9 @@ class Onkoku(tk.Tk):
 
         return (name_label, chip)
 
-    def _set_stage(self, index, state, record=True):
+    def _set_stage(self, index, state, record=True, page="japanese"):
         if record and index >= 0:
-            states = self._page_state["japanese"]["stages"]
+            states = self._page_state.setdefault(page, {}).setdefault("stages", [])
             while len(states) <= index:
                 states.append("wait")
             states[index] = state
@@ -2657,9 +2705,9 @@ class Onkoku(tk.Tk):
         except tk.TclError:
             return
 
-    def _reset_stages(self):
+    def _reset_stages(self, page="japanese"):
         for index in range(len(self.stages)):
-            self._set_stage(index, "wait")
+            self._set_stage(index, "wait", page=page)
 
     def _fail_running_stage(self):
         for index, (_label, chip) in enumerate(self.stages):
@@ -2726,49 +2774,26 @@ class Onkoku(tk.Tk):
             font=(FONT_MONO, 7),
         ).pack(side="right")
 
-        self._group(body, "ENGINE").pack(fill="x", pady=(18, 8))
+        self._group(body, "PIPELINE", "3 STAGES").pack(fill="x", pady=(18, 8))
 
-        engine_card = Card(body, radius=RADIUS, fill=LAYER, outline="",
-                           padx=4, pady=4)
-        engine_card.pack(fill="x")
+        pipeline = Card(body, radius=RADIUS, fill=LAYER, outline="",
+                        padx=4, pady=4)
+        pipeline.pack(fill="x")
 
-        config = self._read_config().setdefault("translation", {})
+        self.stages = []
 
-        self.engine_var = tk.StringVar(value=config.get("engine", "local"))
-        self.model_var = tk.StringVar(value=config.get("model", "Hy-MT2-7B-Q4_K_M.gguf"))
-        self.api_url_var = tk.StringVar(
-            value=config.get("api_url", "http://127.0.0.1:8080/v1/chat/completions")
-        )
-        self.api_key_var = tk.StringVar(value=config.get("api_key", ""))
-        self.api_model_var = tk.StringVar(value=config.get("api_model", ""))
-
-        engine_head = tk.Frame(engine_card.body, bg=LAYER)
-        engine_head.pack(fill="x", padx=12, pady=(12, 0))
-
-        self.segmented = Segmented(
-            engine_head,
-            [("local", "LOCAL"), ("api", "API")],
-            self.engine_var.get(),
-            self._engine_changed,
-            height=30,
-            width=200,
-            bg=LAYER,
-        )
-        self.segmented.pack(side="left")
-
-        self.engine_note = tk.Label(
-            engine_head, text="", bg=LAYER, fg=TEXT_3,
-            font=(FONT_MONO, 7), anchor="e",
-        )
-        self.engine_note.pack(side="right")
-
-        self.local_frame = tk.Frame(engine_card.body, bg=LAYER)
-        self.api_frame = tk.Frame(engine_card.body, bg=LAYER)
-
-        self._build_local_engine(self.local_frame)
-        self._build_api_engine(self.api_frame)
-
-        self._engine_changed(self.engine_var.get(), save=False)
+        for number, (name, cn_name) in enumerate(
+            [
+                ("EXTRACT", "读取日语字幕轨"),
+                ("TRANSLATE", "逐句翻译"),
+                ("BILINGUAL MKV", "封装双语字幕"),
+            ],
+            start=1,
+        ):
+            self.stages.append(
+                self._stage_row(pipeline.body, number, name, cn_name,
+                                divider=number < 3)
+            )
 
         self._group(body, "PROGRESS").pack(fill="x", pady=(18, 8))
 
@@ -3352,7 +3377,7 @@ class Onkoku(tk.Tk):
                 )
 
             self._apply_progress(0, "已取消")
-            self._reset_stages()
+            self._reset_stages(self._job_page or "japanese")
 
             self._log("")
             self._log("=== 已取消 ===")
@@ -3368,6 +3393,14 @@ class Onkoku(tk.Tk):
             )
 
         if ok:
+            page = self._job_page or "japanese"
+            for index in range(len(self.stages)):
+                self._set_stage(index, "done", record=False, page=page)
+                states = self._page_state.setdefault(page, {}).setdefault("stages", [])
+                while len(states) <= index:
+                    states.append("wait")
+                states[index] = "done"
+
             self._apply_progress(100, "完成")
             self._log("")
             self._log("=== 完成 ===")
@@ -3495,7 +3528,7 @@ class Onkoku(tk.Tk):
             messagebox.showwarning("提示", "请先选择视频文件。")
             return
 
-        self._reset_stages()
+        self._reset_stages("japanese")
 
         self._launch(
             "日语字幕",
@@ -3540,6 +3573,8 @@ class Onkoku(tk.Tk):
             messagebox.showwarning("提示", "请先选择日语字幕 MKV。")
             return
 
+        self._reset_stages("translate")
+
         self._launch(
             "字幕翻译",
             paths.script_command("main.py", "--translate", self.selected_mkv),
@@ -3549,9 +3584,12 @@ class Onkoku(tk.Tk):
     def _on_translate_line(self, line):
         if "=== 第 1 步" in line:
             self._set_progress(5, "提取日文字幕…")
+            self._set_stage(0, "run", page="translate")
 
         elif "=== 第 2 步" in line:
             self._set_progress(10, "启动翻译引擎…")
+            self._set_stage(0, "done", page="translate")
+            self._set_stage(1, "run", page="translate")
 
         elif "[TRANSLATE_PROGRESS]" in line:
             try:
@@ -3564,6 +3602,8 @@ class Onkoku(tk.Tk):
 
         elif "=== 第 4 步" in line or "=== 添加中文字幕" in line:
             self._set_progress(88, "封装双语 MKV…")
+            self._set_stage(1, "done", page="translate")
+            self._set_stage(2, "run", page="translate")
 
         elif "双字幕封装完成" in line:
             self._set_progress(96, "写入文件…")
