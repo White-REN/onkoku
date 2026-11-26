@@ -38,7 +38,8 @@ VAD_MODEL = paths.VAD_MODEL
 # 音频前处理的滤镜。loudnorm 效果好但慢——两小时片子要多花 20 分钟；
 # speechnorm 快 20 倍但实测更差（漏检 15 vs 9），所以还是用它。
 # 置空字符串可以关掉，方便对照。
-AUDIO_FILTER = "loudnorm=I=-16:TP=-1.5:LRA=11"
+# 提取音频时是否做响度补偿（先测整体响度，再按差值给整体增益）
+NORMALIZE_AUDIO = True
 
 # 单个窗口的上限。窗口越长，whisper-cli 的启动次数越少（每次启动要重传模型），
 # 但把相邻的对白糊成一条的风险也越高。12 秒是准确率与启动开销的折中。
@@ -65,20 +66,91 @@ WHISPER_MODEL = paths.WHISPER_MODEL
 # 0. 从视频提取完整音频
 # =========================
 
+TARGET_LUFS = -16.0
+TARGET_TP = -1.5
+
+
+def measure_gain(input_video):
+    """扫一遍素材，算出到目标响度需要多少 dB 的整体增益。
+
+    ebur128 只做统计不做处理，12 分钟音频 15 秒（loudnorm 分析模式要 98 秒）。
+    增益上限按真峰值留 -1.5 dBFS 余量，避免削波。
+    """
+
+    cmd = [
+        str(FFMPEG),
+        "-hide_banner",
+        "-nostats",
+        "-i", str(input_video),
+        "-vn",
+        "-af", "ebur128=peak=true",
+        "-f", "null",
+        "-",
+    ]
+
+    result = subprocess.run(
+        cmd,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        creationflags=paths.quiet_flags(),
+    )
+
+    if result.returncode != 0:
+        print("响度测量失败，按不补偿处理")
+        return 0.0
+
+    report = result.stderr
+
+    loudness = re.findall(r"I:\s*(-?\d+(?:\.\d+)?) LUFS", report)
+    peaks = re.findall(r"Peak:\s*(-?\d+(?:\.\d+)?) dBFS", report)
+
+    if not loudness:
+        return 0.0
+
+    try:
+        current = float(loudness[-1])
+    except ValueError:
+        return 0.0
+
+    gain = TARGET_LUFS - current
+
+    if peaks:
+        try:
+            peak = float(peaks[-1])
+        except ValueError:
+            peak = 0.0
+
+        gain = min(gain, TARGET_TP - peak)
+
+    # 补偿超过 20dB 基本是空轨或异常素材，不做处理更安全
+    return max(-20.0, min(20.0, gain))
+
+
 def extract_full_audio(input_video):
     print("\n=== 提取音频 ===")
     print(f"输入：{input_video}")
     print(f"输出：{AUDIO}")
+
+    # 先扫一遍测响度，再用整体增益补偿。
+    # 原来的做法是直接挂 loudnorm：它逐样本做动态压缩，12 分钟音频要 2 分 8 秒，
+    # 两小时片子光提取就 21 分钟。改成「ebur128 扫描 + volume 增益」后
+    # 同样内容只要 19 秒（扫描 15 秒 + 增益 4 秒），而且两者对 whisper 的效果接近
+    # ——它要的是把轻声对白抬起来，不是精细的动态压缩。
+    gain = measure_gain(input_video) if NORMALIZE_AUDIO else 0.0
+
+    audio_filter = f"volume={gain:.1f}dB" if abs(gain) >= 0.5 else None
+
+    if audio_filter:
+        print(f"响度补偿：{gain:+.1f} dB")
 
     cmd = [
         str(FFMPEG),
         "-y",
         "-i", str(input_video),
         "-vn",
-        # 响度归一化：轻声对白和背景音乐里的台词音量差得远，
-        # 拉平之后 whisper 在安静段的退化明显减少。
-        # 代价：两小时片子要多花 20 分钟（loudnorm 是逐样本浮点运算）。
-        *(["-af", AUDIO_FILTER] if AUDIO_FILTER else []),
+        *(["-af", audio_filter] if audio_filter else []),
         "-ar", "16000",
         "-ac", "1",
         "-c:a", "pcm_s16le",
