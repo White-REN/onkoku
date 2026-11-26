@@ -44,7 +44,7 @@ FONT_UI = "Microsoft YaHei UI"
 FONT_MONO = "Consolas"
 
 APP_TITLE = "Onkoku"
-APP_VERSION = "1.3.5"
+APP_VERSION = "1.4.0"
 
 RADIUS = 10       # 卡片
 RADIUS_CTRL = 6   # 控件
@@ -1815,6 +1815,7 @@ class Onkoku(tk.Tk):
             ("01", "home", "工作台"),
             ("02", "japanese", "日语字幕"),
             ("03", "translate", "字幕翻译"),
+            ("04", "settings", "设置"),
         ):
             item = NavItem(nav, index, title, lambda k=key: self._goto(k), bg=SIDEBAR)
             item.pack(fill="x", padx=8, pady=1)
@@ -1874,6 +1875,7 @@ class Onkoku(tk.Tk):
                 "home": self._page_home,
                 "japanese": self._page_japanese,
                 "translate": self._page_translate,
+                "settings": self._page_settings,
             }.get(page)
 
             if builder is not None:
@@ -2345,32 +2347,150 @@ class Onkoku(tk.Tk):
         Btn(foot, "进入", command, style="standard",
             height=28, padx=12, bg=LAYER).pack(side="right")
 
-    def _set_tier(self, value):
-        """切换识别模型档位，写进配置；下次运行 transcribe 时生效。"""
+    def _page_settings(self):
+        body = self._page_body()
 
-        config = self._read_config()
-        config.setdefault("transcription", {})["tier"] = value
-        self._write_config(config)
-        self._update_tier_hint()
+        self._page_header(
+            body,
+            "SYSTEM  /  04",
+            "设置",
+            "硬件、模型与存储",
+        )
 
-        if self.log_panel is not None:
-            self.log_panel.write(f"识别模型：{paths.TRANSCRIBE_TIERS[value]['label']}")
+        def section(title, note=None):
+            self._group(body, title, note).pack(fill="x", pady=(20, 8))
+            card = Card(body, radius=RADIUS, fill=LAYER, outline="", padx=4, pady=4)
+            card.pack(fill="x")
+            inner = tk.Frame(card.body, bg=LAYER)
+            inner.pack(fill="x", padx=14, pady=12)
+            return inner
 
-    def _update_tier_hint(self):
-        label = getattr(self, "tier_hint", None)
-        if label is None:
-            return
+        # ---------------- 硬件 ----------------
+        hardware = section("HARDWARE")
+
+        device = models_setup.detect_device()
+
+        if device:
+            rows = [
+                ("显卡", device["name"]),
+                ("显存", f'{device["total_gb"]} GB  ·  当前可用 {round(device["free_mib"] / 1024, 1)} GB'),
+                ("后端", device["id"]),
+            ]
+        else:
+            rows = [
+                ("显卡", "未检测到可用的 GPU 后端"),
+                ("运行", "纯 CPU 模式，速度会慢很多"),
+            ]
+
+        for index, (label, value) in enumerate(rows):
+            row = tk.Frame(hardware, bg=LAYER)
+            row.pack(fill="x", pady=(0 if index == 0 else 6, 0))
+
+            tk.Label(
+                row, text=label, bg=LAYER, fg=TEXT_3,
+                font=(FONT_MONO, 8), width=6, anchor="w",
+            ).pack(side="left")
+
+            tk.Label(
+                row, text=value, bg=LAYER, fg=TEXT,
+                font=(FONT_UI, 9), anchor="w",
+            ).pack(side="left")
+
+        # ---------------- 模型 ----------------
+        models = section("MODEL")
 
         tier = paths.transcribe_tier()
-        entry = paths.TRANSCRIBE_TIERS[tier]
-        installed = paths.transcribe_model_installed(tier)
+        tier_entry = paths.TRANSCRIBE_TIERS[tier]
+        model_path = paths.transcribe_model(tier)
 
-        if tier == "accurate" and not installed:
-            text = "高精度模型未安装，将按标准档运行"
+        self._settings_model_row(
+            models,
+            "识别模型",
+            f'{tier_entry["label"]}  ·  {tier_entry["note"]}',
+            model_path,
+            first=True,
+        )
+
+        config = self._read_config().get("translation", {})
+        translate_name = config.get("model", "-")
+        translate_path = MODEL_DIR / translate_name if translate_name != "-" else None
+
+        row = self._settings_model_row(
+            models,
+            "翻译模型",
+            translate_name,
+            translate_path,
+            first=False,
+        )
+
+        Btn(row, "管理", self._open_model_dialog, style="standard",
+            height=26, padx=14, bg=LAYER).pack(side="right")
+
+        # ---------------- 存储 ----------------
+        storage = section("STORAGE")
+
+        total = 0
+        for folder in (paths.BUNDLED_MODEL_DIR, MODEL_DIR):
+            if folder.exists():
+                for item in folder.glob("*"):
+                    if item.is_file() and item.suffix in (".bin", ".gguf"):
+                        total += item.stat().st_size
+
+        row = tk.Frame(storage, bg=LAYER)
+        row.pack(fill="x")
+
+        Btn(row, "打开目录", self._open_models_folder, style="standard",
+            height=26, padx=14, bg=LAYER).pack(side="right")
+
+        left = tk.Frame(row, bg=LAYER)
+        left.pack(side="left", fill="x", expand=True)
+
+        tk.Label(
+            left, text="模型总占用", bg=LAYER, fg=TEXT,
+            font=(FONT_UI, 10), anchor="w",
+        ).pack(fill="x")
+
+        tk.Label(
+            left, text=f"{total / 1024 ** 3:.2f} GB", bg=LAYER, fg=TEXT_3,
+            font=(FONT_MONO, 8), anchor="w",
+        ).pack(fill="x", pady=(4, 0))
+
+    def _settings_model_row(self, parent, label, detail, path, first=False):
+        row = tk.Frame(parent, bg=LAYER)
+        row.pack(fill="x", pady=(0 if first else 12, 0))
+
+        left = tk.Frame(row, bg=LAYER)
+        left.pack(side="left", fill="x", expand=True)
+
+        tk.Label(
+            left, text=label, bg=LAYER, fg=TEXT,
+            font=(FONT_UI, 10), anchor="w",
+        ).pack(fill="x")
+
+        if path is not None and path.exists():
+            size = path.stat().st_size / 1024 ** 3
+            state = f'{detail}  ·  {size:.2f} GB'
+            colour = TEXT_3
         else:
-            text = entry["note"]
+            state = f"{detail}  ·  未安装"
+            colour = ACCENT
 
-        label.configure(text=text)
+        tk.Label(
+            left, text=state, bg=LAYER, fg=colour,
+            font=(FONT_MONO, 8), anchor="w",
+        ).pack(fill="x", pady=(4, 0))
+
+        return row
+
+    def _open_model_dialog(self):
+        missing = models_setup.missing()
+        ModelDialog(self, missing, kind="translate")
+
+    def _open_models_folder(self):
+        try:
+            os.startfile(str(paths.BUNDLED_MODEL_DIR))
+        except OSError:
+            pass
 
     def _page_japanese(self):
         body = self._page_body()
@@ -2408,52 +2528,6 @@ class Onkoku(tk.Tk):
 
         Btn(row, "浏览", self.select_video, style="standard",
             height=30, padx=16, bg=LAYER).pack(side="right", padx=(14, 0))
-
-        self._group(body, "MODEL", "TRANSCRIPTION").pack(fill="x", pady=(18, 8))
-
-        model_card = Card(body, radius=RADIUS, fill=LAYER, outline="",
-                          padx=4, pady=4)
-        model_card.pack(fill="x")
-
-        model_row = tk.Frame(model_card.body, bg=LAYER)
-        model_row.pack(fill="x", padx=14, pady=12)
-
-        model_info = tk.Frame(model_row, bg=LAYER)
-        model_info.pack(side="left", fill="x", expand=True)
-
-        tk.Label(
-            model_info, text="识别模型", bg=LAYER, fg=TEXT_2,
-            font=(FONT_UI, 10), anchor="w",
-        ).pack(fill="x")
-
-        self.tier_hint = tk.Label(
-            model_info, text="", bg=LAYER, fg=TEXT_3,
-            font=(FONT_MONO, 8), anchor="w",
-        )
-        self.tier_hint.pack(fill="x", pady=(4, 0))
-
-        current_tier = paths.transcribe_tier()
-
-        # 只列出已安装的档位：缺失的档位不给选，避免「选了却被静默退回」
-        available = [
-            (key, entry["label"])
-            for key, entry in paths.TRANSCRIBE_TIERS.items()
-            if paths.transcribe_model_installed(key)
-        ] or [(paths.DEFAULT_TRANSCRIBE_TIER,
-               paths.TRANSCRIBE_TIERS[paths.DEFAULT_TRANSCRIBE_TIER]["label"])]
-
-        self.tier_switch = Segmented(
-            model_row,
-            available,
-            value=current_tier,
-            command=self._set_tier,
-            width=190,
-            height=30,
-            bg=LAYER,
-        )
-        self.tier_switch.pack(side="right", padx=(14, 0))
-
-        self._update_tier_hint()
 
         self._group(body, "PIPELINE", "3 STAGES").pack(fill="x", pady=(18, 8))
 

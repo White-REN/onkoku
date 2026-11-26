@@ -83,8 +83,7 @@ REQUIRED = [
 # 字幕模型（whisper + VAD）由单独的「字幕模型包」安装，不在主程序安装包里。
 # 缺了就没法做语音识别，所以要单独检测、单独提示。
 BUNDLED = [
-    {"filename": "ggml-ja-1.5b-q5_0.bin", "note": "语音识别模型 · 标准档 · 约 1.0GB"},
-    {"filename": "ggml-ja-1.5b-q8_0.bin", "note": "语音识别模型 · 高精度档 · 约 1.5GB"},
+    {"filename": "ggml-ja-1.5b-q4_0.bin", "note": "语音识别模型 · 约 0.8GB"},
     {"filename": "ggml-silero-v6.2.0.bin", "note": "语音检测模型 · 约 0.9MB"},
 ]
 

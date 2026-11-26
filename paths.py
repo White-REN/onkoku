@@ -91,20 +91,14 @@ WHISPER_VAD_EXE = WHISPER_DIR / "whisper-vad-speech-segments.exe"
 
 VAD_MODEL = BUNDLED_MODEL_DIR / "ggml-silero-v6.2.0.bin"
 
-# 识别模型分两档。两档都是 whisper-ja-1.5B 的量化版：
-#   standard：q5_0，1.0GB，速度和原来的 turbo 持平（默认）
-#   accurate：q8_0，1.5GB，质量接近未量化版，慢约 40%
-# 同一部片子的实测（漏检条数 / 幻听次数）：q5_0 14/3，q8_0 12/3。
+# 只保留一档。实测 q4_0 在两段独立素材上的漏检都比 q5_0 / q8_0 少，
+# 体积最小（0.83GB）、CPU 编码也最快（11.9 秒 vs 20.8 / 13.1），
+# 而三者的差距都在测量噪声量级——分档分不出口子，就不做假的阶梯。
 TRANSCRIBE_TIERS = {
     "standard": {
-        "file": "ggml-ja-1.5b-q5_0.bin",
+        "file": "ggml-ja-1.5b-q4_0.bin",
         "label": "标准",
-        "note": "速度快，显存占用小",
-    },
-    "accurate": {
-        "file": "ggml-ja-1.5b-q8_0.bin",
-        "label": "高精度",
-        "note": "漏检更少，慢约 40%",
+        "note": "1.5B 日语特化 · q4_0 量化",
     },
 }
 
