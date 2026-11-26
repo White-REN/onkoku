@@ -44,7 +44,7 @@ FONT_UI = "Microsoft YaHei UI"
 FONT_MONO = "Consolas"
 
 APP_TITLE = "Onkoku"
-APP_VERSION = "1.4.1"
+APP_VERSION = "1.4.2"
 
 RADIUS = 10       # 卡片
 RADIUS_CTRL = 6   # 控件
@@ -1257,7 +1257,7 @@ class ModelDialog(tk.Toplevel):
             body,
             text=f"也可以自己准备 gguf 模型，放进下面这个目录：\n"
                  f"{models_setup.target_dir()}",
-            bg=BG, fg=TEXT_3, font=(FONT_MONO, 8),
+            bg=BG, fg=TEXT_3, font=(FONT_UI, 9),
             anchor="w", justify="left", wraplength=540,
         ).pack(fill="x", pady=(12, 0))
 
@@ -2278,7 +2278,7 @@ class Onkoku(tk.Tk):
 
         step = tk.Label(
             body, text="等待开始", bg=LAYER, fg=TEXT_3,
-            font=(FONT_MONO, 7), anchor="w",
+            font=(FONT_UI, 8), anchor="w",
         )
         step.pack(fill="x", pady=(9, 0))
 
@@ -2357,7 +2357,7 @@ class Onkoku(tk.Tk):
 
         tk.Label(
             foot, text=footnote, bg=LAYER, fg=TEXT_3,
-            font=(FONT_MONO, 7),
+            font=(FONT_UI, 8),
         ).pack(side="left")
 
         # 卡片不描边，按钮常驻边框，和其它按钮保持同一套观感
@@ -2405,15 +2405,17 @@ class Onkoku(tk.Tk):
 
             tk.Label(
                 row, text=label, bg=LAYER, fg=TEXT_3,
-                font=(FONT_MONO, 8), width=6, anchor="w",
+                font=(FONT_UI, 9), width=5, anchor="w",
             ).pack(side="left")
 
             tk.Label(
                 row, text=value, bg=LAYER, fg=TEXT,
-                font=(FONT_UI, 9), anchor="w",
+                font=(FONT_UI, 10), anchor="w",
             ).pack(side="left")
 
         # ---------------- 模型 ----------------
+        # 识别模型和翻译引擎放在一张卡里：两者都是「选一个模型让它跑」，
+        # 拆成两块会让翻译模型出现两次（MODEL 里一次、ENGINE 里一次）。
         models = section("MODEL")
 
         tier = paths.transcribe_tier()
@@ -2423,34 +2425,29 @@ class Onkoku(tk.Tk):
         self._settings_model_row(
             models,
             "识别模型",
-            f'{tier_entry["label"]}  ·  {tier_entry["note"]}',
+            f'{tier_entry["label"]} · {tier_entry["note"]}',
             model_path,
             first=True,
         )
 
-        config = self._read_config().get("translation", {})
-        translate_name = config.get("model", "-")
-        translate_path = MODEL_DIR / translate_name if translate_name != "-" else None
+        tk.Frame(models, bg=STROKE_SOFT, height=1).pack(fill="x", pady=(14, 0))
 
-        row = self._settings_model_row(
-            models,
-            "翻译模型",
-            translate_name,
-            translate_path,
-            first=False,
+        engine_head = tk.Frame(models, bg=LAYER)
+        engine_head.pack(fill="x", pady=(12, 0))
+
+        tk.Label(
+            engine_head, text="翻译引擎", bg=LAYER, fg=TEXT,
+            font=(FONT_UI, 10), anchor="w",
+        ).pack(side="left")
+
+        self.engine_note = tk.Label(
+            engine_head, text="", bg=LAYER, fg=TEXT_3,
+            font=(FONT_MONO, 8), anchor="e",
         )
-
-        Btn(row, "管理", self._open_model_dialog, style="standard",
-            height=26, padx=14, bg=LAYER).pack(side="right")
-
-        # ---------------- 翻译引擎 ----------------
-        engine_card = section("ENGINE", "TRANSLATION")
-
-        engine_head = tk.Frame(engine_card, bg=LAYER)
-        engine_head.pack(fill="x")
+        self.engine_note.pack(side="right")
 
         self.segmented = Segmented(
-            engine_head,
+            models,
             [("local", "LOCAL"), ("api", "API")],
             self.engine_var.get(),
             self._engine_changed,
@@ -2458,16 +2455,10 @@ class Onkoku(tk.Tk):
             width=200,
             bg=LAYER,
         )
-        self.segmented.pack(side="left")
+        self.segmented.pack(anchor="w", pady=(10, 0))
 
-        self.engine_note = tk.Label(
-            engine_head, text="", bg=LAYER, fg=TEXT_3,
-            font=(FONT_MONO, 7), anchor="e",
-        )
-        self.engine_note.pack(side="right")
-
-        self.local_frame = tk.Frame(engine_card, bg=LAYER)
-        self.api_frame = tk.Frame(engine_card, bg=LAYER)
+        self.local_frame = tk.Frame(models, bg=LAYER)
+        self.api_frame = tk.Frame(models, bg=LAYER)
 
         self._build_local_engine(self.local_frame)
         self._build_api_engine(self.api_frame)
@@ -2525,7 +2516,7 @@ class Onkoku(tk.Tk):
 
         tk.Label(
             left, text=state, bg=LAYER, fg=colour,
-            font=(FONT_MONO, 8), anchor="w",
+            font=(FONT_UI, 9), anchor="w",
         ).pack(fill="x", pady=(4, 0))
 
         return row
@@ -2615,7 +2606,7 @@ class Onkoku(tk.Tk):
 
         self.progress_text = tk.Label(
             prow, text="等待开始", bg=LAYER, fg=TEXT_3,
-            font=(FONT_MONO, 8), anchor="w",
+            font=(FONT_UI, 9), anchor="w",
         )
         self.progress_text.pack(side="left")
 
@@ -2628,10 +2619,18 @@ class Onkoku(tk.Tk):
         actions = tk.Frame(body, bg=BG)
         actions.pack(side="bottom", fill="x", pady=(14, 0))
 
+        hint = tk.Frame(actions, bg=BG)
+        hint.pack(side="left")
+
         tk.Label(
-            actions, text="CTRL + ENTER 快速开始", bg=BG, fg=TEXT_3,
+            hint, text="CTRL + ENTER", bg=BG, fg=TEXT_3,
             font=(FONT_MONO, 7),
         ).pack(side="left")
+
+        tk.Label(
+            hint, text="快速开始", bg=BG, fg=TEXT_3,
+            font=(FONT_UI, 8),
+        ).pack(side="left", padx=(6, 0))
 
         self.start_pill = Btn(
             actions, "开始处理", self._primary_action,
@@ -2752,27 +2751,12 @@ class Onkoku(tk.Tk):
 
         self.mkv_meta = tk.Label(
             info, text="需包含日语字幕轨", bg=LAYER, fg=TEXT_3,
-            font=(FONT_MONO, 8), anchor="w",
+            font=(FONT_UI, 9), anchor="w",
         )
         self.mkv_meta.pack(fill="x", pady=(4, 0))
 
         Btn(row, "浏览", self.select_mkv, style="standard",
             height=30, padx=16, bg=LAYER).pack(side="right", padx=(14, 0))
-
-        direction = tk.Frame(source.body, bg=LAYER)
-        direction.pack(fill="x", padx=12, pady=(0, 12))
-
-        Chip(direction, "JAPANESE", bg=LAYER).pack(side="left")
-        tk.Label(
-            direction, text="→", bg=LAYER, fg=ACCENT,
-            font=(FONT_MONO, 10, "bold"),
-        ).pack(side="left", padx=9)
-        Chip(direction, "简体中文", bg=LAYER).pack(side="left")
-
-        tk.Label(
-            direction, text="FIXED DIRECTION", bg=LAYER, fg=TEXT_3,
-            font=(FONT_MONO, 7),
-        ).pack(side="right")
 
         self._group(body, "PIPELINE", "3 STAGES").pack(fill="x", pady=(18, 8))
 
@@ -2812,7 +2796,7 @@ class Onkoku(tk.Tk):
 
         self.progress_text = tk.Label(
             prow, text="等待开始", bg=LAYER, fg=TEXT_3,
-            font=(FONT_MONO, 8), anchor="w",
+            font=(FONT_UI, 9), anchor="w",
         )
         self.progress_text.pack(side="left")
 
@@ -2825,10 +2809,18 @@ class Onkoku(tk.Tk):
         actions = tk.Frame(body, bg=BG)
         actions.pack(side="bottom", fill="x", pady=(14, 0))
 
+        hint = tk.Frame(actions, bg=BG)
+        hint.pack(side="left")
+
         tk.Label(
-            actions, text="CTRL + ENTER 快速开始", bg=BG, fg=TEXT_3,
+            hint, text="CTRL + ENTER", bg=BG, fg=TEXT_3,
             font=(FONT_MONO, 7),
         ).pack(side="left")
+
+        tk.Label(
+            hint, text="快速开始", bg=BG, fg=TEXT_3,
+            font=(FONT_UI, 8),
+        ).pack(side="left", padx=(6, 0))
 
         self.start_pill = Btn(
             actions, "开始翻译", self._primary_action,
@@ -2858,7 +2850,7 @@ class Onkoku(tk.Tk):
 
         tk.Label(
             left, text="本地 GGUF · llama.cpp", bg=LAYER, fg=TEXT_3,
-            font=(FONT_MONO, 8), anchor="w",
+            font=(FONT_UI, 9), anchor="w",
         ).pack(fill="x", pady=(4, 0))
 
         self.model_box = tk.Frame(
