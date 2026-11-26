@@ -94,7 +94,7 @@ def resolve_runtime(explicit=None):
 
 def check_models():
     """安装包里要带 whisper 模型，缺了就别往下走。"""
-    needed = ["ggml-ja-1.5b-q5_0.bin", "ggml-silero-v6.2.0.bin"]
+    needed = ["ggml-ja-1.5b-q5_0.bin", "ggml-ja-1.5b-q8_0.bin", "ggml-silero-v6.2.0.bin"]
     missing = [name for name in needed if not (MODELS / name).exists()]
     if missing:
         raise SystemExit(

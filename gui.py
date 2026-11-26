@@ -44,7 +44,7 @@ FONT_UI = "Microsoft YaHei UI"
 FONT_MONO = "Consolas"
 
 APP_TITLE = "Onkoku"
-APP_VERSION = "1.3.4"
+APP_VERSION = "1.3.5"
 
 RADIUS = 10       # 卡片
 RADIUS_CTRL = 6   # 控件
@@ -2061,6 +2061,9 @@ class Onkoku(tk.Tk):
 
     def _default_config(self):
         return {
+            "transcription": {
+                "tier": paths.DEFAULT_TRANSCRIBE_TIER,
+            },
             "translation": {
                 "engine": "local",
                 "model": "Hy-MT2-7B-Q4_K_M.gguf",
@@ -2342,6 +2345,33 @@ class Onkoku(tk.Tk):
         Btn(foot, "进入", command, style="standard",
             height=28, padx=12, bg=LAYER).pack(side="right")
 
+    def _set_tier(self, value):
+        """切换识别模型档位，写进配置；下次运行 transcribe 时生效。"""
+
+        config = self._read_config()
+        config.setdefault("transcription", {})["tier"] = value
+        self._write_config(config)
+        self._update_tier_hint()
+
+        if self.log_panel is not None:
+            self.log_panel.write(f"识别模型：{paths.TRANSCRIBE_TIERS[value]['label']}")
+
+    def _update_tier_hint(self):
+        label = getattr(self, "tier_hint", None)
+        if label is None:
+            return
+
+        tier = paths.transcribe_tier()
+        entry = paths.TRANSCRIBE_TIERS[tier]
+        installed = paths.transcribe_model_installed(tier)
+
+        if tier == "accurate" and not installed:
+            text = "高精度模型未安装，将按标准档运行"
+        else:
+            text = entry["note"]
+
+        label.configure(text=text)
+
     def _page_japanese(self):
         body = self._page_body()
 
@@ -2378,6 +2408,52 @@ class Onkoku(tk.Tk):
 
         Btn(row, "浏览", self.select_video, style="standard",
             height=30, padx=16, bg=LAYER).pack(side="right", padx=(14, 0))
+
+        self._group(body, "MODEL", "TRANSCRIPTION").pack(fill="x", pady=(18, 8))
+
+        model_card = Card(body, radius=RADIUS, fill=LAYER, outline="",
+                          padx=4, pady=4)
+        model_card.pack(fill="x")
+
+        model_row = tk.Frame(model_card.body, bg=LAYER)
+        model_row.pack(fill="x", padx=14, pady=12)
+
+        model_info = tk.Frame(model_row, bg=LAYER)
+        model_info.pack(side="left", fill="x", expand=True)
+
+        tk.Label(
+            model_info, text="识别模型", bg=LAYER, fg=TEXT_2,
+            font=(FONT_UI, 10), anchor="w",
+        ).pack(fill="x")
+
+        self.tier_hint = tk.Label(
+            model_info, text="", bg=LAYER, fg=TEXT_3,
+            font=(FONT_MONO, 8), anchor="w",
+        )
+        self.tier_hint.pack(fill="x", pady=(4, 0))
+
+        current_tier = paths.transcribe_tier()
+
+        # 只列出已安装的档位：缺失的档位不给选，避免「选了却被静默退回」
+        available = [
+            (key, entry["label"])
+            for key, entry in paths.TRANSCRIBE_TIERS.items()
+            if paths.transcribe_model_installed(key)
+        ] or [(paths.DEFAULT_TRANSCRIBE_TIER,
+               paths.TRANSCRIBE_TIERS[paths.DEFAULT_TRANSCRIBE_TIER]["label"])]
+
+        self.tier_switch = Segmented(
+            model_row,
+            available,
+            value=current_tier,
+            command=self._set_tier,
+            width=190,
+            height=30,
+            bg=LAYER,
+        )
+        self.tier_switch.pack(side="right", padx=(14, 0))
+
+        self._update_tier_hint()
 
         self._group(body, "PIPELINE", "3 STAGES").pack(fill="x", pady=(18, 8))
 

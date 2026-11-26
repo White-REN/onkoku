@@ -9,6 +9,7 @@
 ``%LOCALAPPDATA%\\Onkoku``，保证装到 Program Files 之后仍然可写。
 """
 
+import json
 import os
 import shutil
 import subprocess
@@ -89,7 +90,61 @@ WHISPER_EXE = WHISPER_DIR / "whisper-cli.exe"
 WHISPER_VAD_EXE = WHISPER_DIR / "whisper-vad-speech-segments.exe"
 
 VAD_MODEL = BUNDLED_MODEL_DIR / "ggml-silero-v6.2.0.bin"
-WHISPER_MODEL = BUNDLED_MODEL_DIR / "ggml-ja-1.5b-q5_0.bin"
+
+# 识别模型分两档。两档都是 whisper-ja-1.5B 的量化版：
+#   standard：q5_0，1.0GB，速度和原来的 turbo 持平（默认）
+#   accurate：q8_0，1.5GB，质量接近未量化版，慢约 40%
+# 同一部片子的实测（漏检条数 / 幻听次数）：q5_0 14/3，q8_0 12/3。
+TRANSCRIBE_TIERS = {
+    "standard": {
+        "file": "ggml-ja-1.5b-q5_0.bin",
+        "label": "标准",
+        "note": "速度快，显存占用小",
+    },
+    "accurate": {
+        "file": "ggml-ja-1.5b-q8_0.bin",
+        "label": "高精度",
+        "note": "漏检更少，慢约 40%",
+    },
+}
+
+WHISPER_MODEL = BUNDLED_MODEL_DIR / TRANSCRIBE_TIERS["standard"]["file"]
+
+DEFAULT_TRANSCRIBE_TIER = "standard"
+
+
+def transcribe_tier():
+    """读配置里的档位。缺失或配置里那个档位的模型没装，都退回默认档。"""
+
+    tier = DEFAULT_TRANSCRIBE_TIER
+
+    try:
+        config = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
+        chosen = str(config.get("transcription", {}).get("tier", tier))
+        if chosen in TRANSCRIBE_TIERS:
+            tier = chosen
+    except (OSError, ValueError):
+        pass
+
+    if not transcribe_model(tier).exists():
+        return DEFAULT_TRANSCRIBE_TIER
+
+    return tier
+
+
+def transcribe_model(tier=None):
+    """档位对应的模型文件。不传就按配置走。"""
+
+    if tier is None:
+        tier = transcribe_tier()
+
+    entry = TRANSCRIBE_TIERS.get(tier) or TRANSCRIBE_TIERS[DEFAULT_TRANSCRIBE_TIER]
+    return BUNDLED_MODEL_DIR / entry["file"]
+
+
+def transcribe_model_installed(tier):
+    entry = TRANSCRIBE_TIERS.get(tier)
+    return bool(entry) and (BUNDLED_MODEL_DIR / entry["file"]).exists()
 
 PIPELINE_SCRIPTS = (
     "main.py",

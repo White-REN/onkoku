@@ -59,7 +59,7 @@ SERVER_URL = ""
 
 _server_process = None
 
-WHISPER_MODEL = paths.WHISPER_MODEL
+WHISPER_MODEL = paths.transcribe_model()
 
 
 # =========================

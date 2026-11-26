@@ -14,7 +14,7 @@
 ;   %LOCALAPPDATA%\Onkoku\models
 
 #define AppName        "Onkoku"
-#define AppVersion     "1.3.4"
+#define AppVersion     "1.3.5"
 #define AppPublisher   "REN"
 #define AppExeName     "Onkoku.exe"
 #define AppId          "{{95B3E7CD-7ED5-482C-8335-C82372B5DC29}"
@@ -82,6 +82,7 @@ Source: "{#RuntimeSrc}\*"; DestDir: "{app}\runtime"; Flags: ignoreversion recurs
 ; 字幕模型：whisper 大模型 1.6GB（压完约 1.34GB）+ silero VAD。
 ; 装完即可用，不需要另外下载。
 Source: "{#ModelSrc}\ggml-ja-1.5b-q5_0.bin"; DestDir: "{app}\models"; Flags: ignoreversion
+Source: "{#ModelSrc}\ggml-ja-1.5b-q8_0.bin"; DestDir: "{app}\models"; Flags: ignoreversion
 Source: "{#ModelSrc}\ggml-silero-v6.2.0.bin"; DestDir: "{app}\models"; Flags: ignoreversion
 
 ; 许可证与第三方组件说明（GPL 要求随二进制一起提供）
