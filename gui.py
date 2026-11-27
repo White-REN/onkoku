@@ -2289,36 +2289,6 @@ class Onkoku(tk.Tk):
         cancel_after(self, "_home_tick_job")
         self._home_tick_job = self.after(200, self._home_tick)
 
-        self._group(body, "ENVIRONMENT", "LOCAL RUNTIME").pack(fill="x", pady=(20, 8))
-
-        card = Card(body, radius=RADIUS, fill=LAYER, outline="",
-                    padx=4, pady=4, bg=BG)
-        card.pack(fill="x")
-
-        env = tk.Frame(card.body, bg=LAYER)
-        env.pack(fill="x", padx=12, pady=18)
-
-        # 运行库装在程序目录里（{app}\runtime），不是用户数据目录。
-        # 写死 APP_DATA/"runtime" 会在装好之后仍然显示 MISSING。
-        runtime = paths.RUNTIME_DIR
-        items = [
-            ("FFMPEG", runtime / "ffmpeg" / "ffmpeg.exe", None),
-            ("WHISPER", runtime / "whisper" / "whisper-cli.exe", None),
-            ("LLAMA", runtime / "llama" / "llama-server.exe", None),
-            ("MODELS", MODEL_DIR, len(models)),
-        ]
-
-        for column, (name, path, count) in enumerate(items):
-            env.grid_columnconfigure(column, weight=1, uniform="env")
-            ok = path.exists() and (count is None or count > 0)
-            detail = (
-                f"{count} FILES" if count is not None else ("READY" if ok else "MISSING")
-            )
-            if not ok:
-                detail = "MISSING"
-
-            box = self._stat(env, name, detail, ok)
-            box.grid(row=0, column=column, sticky="w")
 
     def _home_status_card(self, parent, column, key, title, subtitle):
         """一张卡对应一条流水线：状态、进度条、当前步骤。
@@ -2451,7 +2421,7 @@ class Onkoku(tk.Tk):
             body,
             "SYSTEM  /  04",
             "设置",
-            "硬件、模型与存储",
+            "硬件、运行库、模型与存储",
         )
 
         def section(title, note=None):
@@ -2492,6 +2462,42 @@ class Onkoku(tk.Tk):
                 row, text=value, bg=LAYER, fg=TEXT,
                 font=(FONT_UI, 10), anchor="w",
             ).pack(side="left")
+
+        # 运行库状态：原来在首页底部单独占一块，和硬件同属「这台机器
+        # 现在能不能跑」，合并到这里
+        tk.Frame(hardware, bg=STROKE_SOFT, height=1).pack(
+            fill="x", pady=(14, 12)
+        )
+
+        env = tk.Frame(hardware, bg=LAYER)
+        env.pack(fill="x")
+
+        # 运行库装在程序目录里（{app}\runtime），不是用户数据目录。
+        # 写死 APP_DATA/"runtime" 会在装好之后仍然显示 MISSING。
+        runtime = paths.RUNTIME_DIR
+        models_count = len(self._local_models())
+
+        items = [
+            ("FFMPEG", runtime / "ffmpeg" / "ffmpeg.exe", None),
+            ("WHISPER", runtime / "whisper" / "whisper-cli.exe", None),
+            ("LLAMA", runtime / "llama" / "llama-server.exe", None),
+            ("MODELS", MODEL_DIR, models_count),
+        ]
+
+        for column, (name, path, count) in enumerate(items):
+            env.grid_columnconfigure(column, weight=1, uniform="env")
+
+            ok = path.exists() and (count is None or count > 0)
+            detail = (
+                f"{count} {'FILE' if count == 1 else 'FILES'}"
+                if count is not None
+                else ("READY" if ok else "MISSING")
+            )
+            if not ok:
+                detail = "MISSING"
+
+            box = self._stat(env, name, detail, ok)
+            box.grid(row=0, column=column, sticky="w")
 
         # ---------------- 模型 ----------------
         # 识别模型和翻译引擎放在一张卡里：两者都是「选一个模型让它跑」，
