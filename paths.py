@@ -9,6 +9,7 @@
 ``%LOCALAPPDATA%\\Onkoku``，保证装到 Program Files 之后仍然可写。
 """
 
+import ctypes
 import json
 import os
 import shutil
@@ -82,6 +83,35 @@ TEMP_DIR = Path(os.environ.get("ONKOKU_TEMP_DIR") or (TEMP_ROOT / "shared"))
 CONFIG_FILE = APP_DATA / "config.json"
 
 
+def _pid_alive(pid):
+    """判断进程还在不在。用于立刻接管崩溃进程留下的锁。"""
+
+    if pid <= 0:
+        return False
+
+    if os.name != "nt":
+        try:
+            os.kill(pid, 0)
+            return True
+        except OSError:
+            return False
+
+    kernel32 = ctypes.windll.kernel32
+    query = 0x1000  # PROCESS_QUERY_LIMITED_INFORMATION
+    handle = kernel32.OpenProcess(query, False, pid)
+
+    if not handle:
+        return False
+
+    try:
+        code = ctypes.c_ulong()
+        STILL_ACTIVE = 259
+        ok = kernel32.GetExitCodeProcess(handle, ctypes.byref(code))
+        return bool(ok) and code.value == STILL_ACTIVE
+    finally:
+        kernel32.CloseHandle(handle)
+
+
 def _acquire_lock(lock, stale_hours=6):
     """占住一把锁文件。已被占用且不超时，返回 False。"""
 
@@ -89,12 +119,25 @@ def _acquire_lock(lock, stale_hours=6):
         try:
             handle = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
         except FileExistsError:
+            # 先看锁的持有者还在不在——崩溃退出的进程要能被立刻接管，
+            # 否则得等 6 小时，那期间所有任务都只能退到带 pid 的目录。
+            try:
+                owner = int(lock.read_text(encoding="utf-8").strip() or 0)
+            except (OSError, ValueError):
+                owner = 0
+
+            if owner and not _pid_alive(owner):
+                try:
+                    lock.unlink()
+                except OSError:
+                    return False
+                continue
+
             try:
                 age = time.time() - lock.stat().st_mtime
             except OSError:
                 return False
 
-            # 上次运行崩溃留下的锁，超过时限就接管
             if age > stale_hours * 3600:
                 try:
                     lock.unlink()
