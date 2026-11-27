@@ -14,6 +14,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 
@@ -73,8 +74,132 @@ else:
 # 翻译模型体积太大，不打进安装包，首次启动时下载到这里
 USER_MODEL_DIR = APP_DATA / "models"
 
-TEMP_DIR = APP_DATA / "temp"
+TEMP_ROOT = APP_DATA / "temp"
+
+# transcribe.py / translate.py 是独立进程，认领到的目录靠环境变量传下去，
+# 否则它们会照旧写默认的 temp/shared，和主进程对不上。
+TEMP_DIR = Path(os.environ.get("ONKOKU_TEMP_DIR") or (TEMP_ROOT / "shared"))
 CONFIG_FILE = APP_DATA / "config.json"
+
+
+def _acquire_lock(lock, stale_hours=6):
+    """占住一把锁文件。已被占用且不超时，返回 False。"""
+
+    for _ in range(2):
+        try:
+            handle = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        except FileExistsError:
+            try:
+                age = time.time() - lock.stat().st_mtime
+            except OSError:
+                return False
+
+            # 上次运行崩溃留下的锁，超过时限就接管
+            if age > stale_hours * 3600:
+                try:
+                    lock.unlink()
+                except OSError:
+                    return False
+                continue
+
+            return False
+        else:
+            with os.fdopen(handle, "w", encoding="utf-8") as fh:
+                fh.write(str(os.getpid()))
+            return True
+
+    return False
+
+
+def claim_temp_dir(kind):
+    """给这次运行认领一个临时目录。
+
+    同一个任务类型默认共用 temp/<kind>，这样翻译失败后重跑能接着上次的
+    中间结果；如果那个目录已经被另一个进程占了，就退到 temp/<kind>-<pid>，
+    避免两条流水线互相删对方文件（转录删目录时把翻译正在写的字幕轨一起删掉，
+    实测就是这样炸的）。
+    """
+
+    TEMP_ROOT.mkdir(parents=True, exist_ok=True)
+
+    lock = TEMP_ROOT / f"{kind}.lock"
+    base = TEMP_ROOT / kind
+
+    folder = base if _acquire_lock(lock) else TEMP_ROOT / f"{kind}-{os.getpid()}"
+    folder.mkdir(parents=True, exist_ok=True)
+
+    global TEMP_DIR
+    TEMP_DIR = folder
+    os.environ["ONKOKU_TEMP_DIR"] = str(folder)
+    _refresh_temp_globals()
+
+    return folder
+
+
+def _refresh_temp_globals():
+    """把已导入模块里缓存的临时路径指到新目录。
+
+    transcribe / srt_builder 在 import 时就把 TEMP、AUDIO 这些常量算好了，
+    而认领目录发生在流程开始时（import 之后），不刷新的话它们还在往旧目录写。
+    """
+
+    module = sys.modules.get("transcribe")
+
+    if module is not None and hasattr(module, "TEMP"):
+        module.TEMP = TEMP_DIR
+        module.AUDIO = TEMP_DIR / "audio.wav"
+        module.WHISPER_DIR = TEMP_DIR / "whisper"
+
+    module = sys.modules.get("srt_builder")
+
+    if module is not None and hasattr(module, "WHISPER_DIR"):
+        module.WHISPER_DIR = TEMP_DIR / "whisper"
+
+
+def release_temp_dir(kind, folder, keep=False):
+    """放掉认领的目录。keep=True 时保留中间文件（供重跑续上）。"""
+
+    global TEMP_DIR
+
+    lock = TEMP_ROOT / f"{kind}.lock"
+
+    if not keep:
+        try:
+            shutil.rmtree(folder)
+        except OSError:
+            pass
+
+    try:
+        if lock.exists() and lock.read_text(encoding="utf-8").strip() == str(os.getpid()):
+            lock.unlink()
+    except OSError:
+        pass
+
+    # 别让后续子进程继承一个已经不存在的目录
+    if os.environ.get("ONKOKU_TEMP_DIR") == str(folder):
+        os.environ.pop("ONKOKU_TEMP_DIR", None)
+
+    TEMP_DIR = Path(os.environ.get("ONKOKU_TEMP_DIR") or (TEMP_ROOT / "shared"))
+
+
+def sweep_stale_temp(days=2):
+    """清掉崩溃遗留的临时目录，别让它们一直堆着。"""
+
+    if not TEMP_ROOT.exists():
+        return
+
+    cutoff = time.time() - days * 86400
+
+    for entry in TEMP_ROOT.iterdir():
+        try:
+            if entry.stat().st_mtime > cutoff:
+                continue
+            if entry.is_dir():
+                shutil.rmtree(entry, ignore_errors=True)
+            elif entry.suffix == ".lock":
+                entry.unlink()
+        except OSError:
+            continue
 
 
 # ------------------------------------------------------------

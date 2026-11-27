@@ -240,7 +240,8 @@ def generate_japanese_subtitle(input_video):
     # 不在这里清空 temp：转录是逐窗口落盘的，上一次中断的进度就存在里面。
     # 清掉就等于把断点续传一起清了。换视频的情况由 transcribe.py 里的
     # job.json 签名兜住——签名对不上会自动作废重来。
-    TEMP_DIR.mkdir(parents=True, exist_ok=True)
+    global TEMP_DIR
+    TEMP_DIR = paths.claim_temp_dir("transcribe")
 
     srt_file = (
         TEMP_DIR
@@ -317,8 +318,7 @@ def generate_japanese_subtitle(input_video):
     # Cleanup
     # --------------------------------------------------------
 
-    if TEMP_DIR.exists():
-        shutil.rmtree(TEMP_DIR)
+    paths.release_temp_dir("transcribe", TEMP_DIR)
 
     print()
     print("临时文件已清理")
@@ -341,7 +341,8 @@ def translate_subtitle(input_mkv):
 
     # 这里不能清空 temp：中文字幕是逐条追加写的，上一次中断的进度就存在
     # temp 里，清掉就等于把断点续传一起清了。
-    TEMP_DIR.mkdir(parents=True, exist_ok=True)
+    global TEMP_DIR
+    TEMP_DIR = paths.claim_temp_dir("translate")
 
     partial = (
         TEMP_DIR
@@ -539,12 +540,14 @@ def translate_subtitle(input_mkv):
             print("本地翻译引擎已关闭")
 
         if ok:
-            if TEMP_DIR.exists():
-                shutil.rmtree(TEMP_DIR)
+            paths.release_temp_dir("translate", TEMP_DIR)
 
             print()
             print("临时文件已清理")
         else:
+            # 保留本次认领的目录，并让锁失效，下次运行能接着翻译
+            paths.release_temp_dir("translate", TEMP_DIR, keep=True)
+
             print()
             print("已保留临时文件，重新运行会接着翻译")
 
@@ -552,6 +555,9 @@ def translate_subtitle(input_mkv):
         print("=== 字幕翻译流程完成 ===")
 
 if __name__ == "__main__":
+
+    # 顺手清掉崩溃遗留的临时目录（两天前的）
+    paths.sweep_stale_temp()
 
     if len(sys.argv) < 2:
         print("用法：")
