@@ -2,6 +2,7 @@ from pathlib import Path
 import os
 import socket
 import time
+import urllib.error
 import urllib.request
 import subprocess
 import re
@@ -397,12 +398,18 @@ def extract_audio(start_ms, end_ms, output_file):
 # 5. Whisper
 # =========================
 
+_server_broken = False
+
+
 def server_available():
     """能不能用常驻服务。没有 whisper-server.exe 就退回逐窗口起进程。"""
 
     # 默认开启。换到 1GB 的量化模型后，显存压力不再是问题
     # （之前 1.6GB 会被挤到共享内存，单窗口 0.95 秒掉到 8 秒）。
     # 需要退回逐窗口 CLI 时设 ONKOKU_NO_SERVER=1。
+    if _server_broken:
+        return False
+
     if os.environ.get("ONKOKU_NO_SERVER"):
         return False
 
@@ -519,8 +526,21 @@ def run_whisper_server(audio_file, output_prefix):
         headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
     )
 
-    with urllib.request.urlopen(request, timeout=300) as response:
-        result = json.loads(response.read().decode("utf-8"))
+    try:
+        with urllib.request.urlopen(request, timeout=300) as response:
+            result = json.loads(response.read().decode("utf-8"))
+    except (urllib.error.URLError, ConnectionResetError, OSError) as exc:
+        # 服务偶尔会被系统掐掉连接（实测有 WinError 10054），一次断连不该
+        # 让整个任务失败。这一窗口退回命令行，并把服务停掉，后面的窗口
+        # 也不再尝试——避免每个窗口都白等一次超时。
+        global _server_broken
+        _server_broken = True
+
+        print(f"常驻服务异常（{exc}），本窗口改用命令行")
+
+        stop_whisper_server()
+
+        return run_whisper_cli(audio_file, output_prefix)
 
     segments = []
 
@@ -609,6 +629,12 @@ def run_whisper(audio_file, output_prefix):
 
     if server_available() and start_whisper_server():
         return run_whisper_server(audio_file, output_prefix)
+
+    return run_whisper_cli(audio_file, output_prefix)
+
+
+def run_whisper_cli(audio_file, output_prefix):
+    """逐窗口起进程跑一次 whisper-cli。"""
 
     cmd = [
         str(WHISPER_EXE),
