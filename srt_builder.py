@@ -1697,18 +1697,52 @@ def optimize_timing(subtitles):
 
     # --------------------------------------------------------
     # 防止字幕互相覆盖
+    #
+    # 光把当前条截到下一条开始是不够的：上一段刚按字数算出来的延时
+    # 会被直接抵销，实测 33 条里有 11 条显示时长不够，而且条间隔全是
+    # 0.00——看起来就是「这句还没说完就跳下一句」。
+    #
+    # 所以先给一个最小间隔，再把下一条往后推一点（最多 0.6 秒），
+    # 推不动了才截当前条。推的量记在 shift 里做累计上限，避免越推越偏。
     # --------------------------------------------------------
+
+    MIN_GAP = 0.12        # 两条之间的最小空隙
+    MAX_PUSH = 0.6        # 单次允许把下一条推迟多少
+    MAX_SHIFT = 2.0       # 累计推迟上限，别让字幕整体跑偏
+
+    shift = 0.0
+
     for i in range(
         len(result) - 1
     ):
         current = result[i]
         next_sub = result[i + 1]
 
-        if current["end"] > next_sub["start"]:
-            current["end"] = max(
-                current["start"] + 0.3,
-                next_sub["start"],
-            )
+        # 本来就已经不够看的那条，就别再从它尾巴上抠空隙了：
+        # 0.12 秒在密集对白里足以让一句少半口气
+        needed_now = max(MIN_DURATION, len(current["text"]) / MAX_CPS)
+        tight = (current["end"] - current["start"]) <= needed_now + 0.01
+
+        limit = next_sub["start"] - (0.0 if tight else MIN_GAP)
+
+        if current["end"] <= limit:
+            continue
+
+        # 下一条已经推到上限了，只能截当前条
+        room = MAX_SHIFT - shift
+        push = min(current["end"] - limit, min(MAX_PUSH, max(0.0, room)))
+
+        if push > 0.01:
+            next_sub["start"] += push
+            next_sub["end"] += push
+            limit += push
+            shift += push
+
+        current["end"] = min(current["end"], limit)
+
+        # 截完如果连 0.3 秒都不剩，说明这两条本来就挤在一起
+        if current["end"] - current["start"] < 0.3:
+            current["end"] = current["start"] + 0.3
 
     return result
 

@@ -44,7 +44,7 @@ FONT_UI = "Microsoft YaHei UI"
 FONT_MONO = "Consolas"
 
 APP_TITLE = "Onkoku"
-APP_VERSION = "1.5.0"
+APP_VERSION = "2.0.0"
 
 RADIUS = 10       # 卡片
 RADIUS_CTRL = 6   # 控件
@@ -1687,11 +1687,35 @@ class Onkoku(tk.Tk):
         self.model_var = tk.StringVar(
             value=config.get("model", "Hy-MT2-7B-Q4_K_M.gguf")
         )
-        self.api_url_var = tk.StringVar(
-            value=config.get("api_url", "http://127.0.0.1:8080/v1/chat/completions")
-        )
-        self.api_key_var = tk.StringVar(value=config.get("api_key", ""))
-        self.api_model_var = tk.StringVar(value=config.get("api_model", ""))
+        # 多套 API 配置：老配置里只有一个 api_url/api_key/api_model，
+        # 第一次读的时候把它迁成「默认」这一条，免得用户重填。
+        configs = config.get("apis") or []
+
+        if not configs:
+            configs = [{
+                "name": "默认",
+                "url": config.get("api_url", "http://127.0.0.1:8080/v1/chat/completions"),
+                "key": config.get("api_key", ""),
+                "model": config.get("api_model", ""),
+            }]
+
+        index = config.get("api_active", 0)
+
+        try:
+            index = int(index)
+        except (TypeError, ValueError):
+            index = 0
+
+        if not 0 <= index < len(configs):
+            index = 0
+
+        self.api_configs = configs
+        self.api_active = index
+
+        active = configs[index]
+        self.api_url_var = tk.StringVar(value=active.get("url", ""))
+        self.api_key_var = tk.StringVar(value=active.get("key", ""))
+        self.api_model_var = tk.StringVar(value=active.get("model", ""))
 
     def _check_models(self):
         if self.busy or not self.winfo_exists():
@@ -2630,9 +2654,23 @@ class Onkoku(tk.Tk):
             self._on_oneshot_line,
         )
 
+    def _set_card(self, key, progress, text, state):
+        """写首页下面两张卡的状态。卡片由 _home_tick 轮询绘制。"""
+
+        card = self._page_state.get(key)
+
+        if card is None:
+            return
+
+        card["progress"] = progress
+        card["text"] = text
+        card["state"] = state
+
     def _on_oneshot_line(self, line):
         if "=== 第 1 步：语音识别" in line:
             self._set_progress(2, "语音识别…")
+            self._set_card("japanese", 0.0, "语音识别…", "running")
+            self._set_card("translate", 0.0, "等待日语字幕…", "idle")
 
         elif "[WHISPER_PROGRESS]" in line:
             try:
@@ -2640,14 +2678,21 @@ class Onkoku(tk.Tk):
                 current, total = payload.split("/")
                 ratio = int(current) / max(1, int(total))
                 self._set_progress(2 + ratio * 48, f"语音识别 {current} / {total}")
+                self._set_card(
+                    "japanese", ratio * 90,
+                    f"识别 {current} / {total}", "running",
+                )
             except Exception:
                 pass
 
         elif "=== 第 2 步：生成 SRT" in line:
             self._set_progress(52, "断句与时间轴…")
+            self._set_card("japanese", 95, "断句与时间轴…", "running")
 
         elif "复用已生成的日文字幕" in line:
             self._set_progress(56, "启动翻译引擎…")
+            self._set_card("japanese", 100, "日语字幕完成", "done")
+            self._set_card("translate", 5, "启动翻译引擎…", "running")
 
         elif "[TRANSLATE_PROGRESS]" in line:
             try:
@@ -2655,11 +2700,19 @@ class Onkoku(tk.Tk):
                 current, total = payload.split("/")
                 ratio = int(current) / max(1, int(total))
                 self._set_progress(56 + ratio * 30, f"翻译 {current} / {total}")
+                self._set_card(
+                    "translate", 10 + ratio * 80,
+                    f"翻译 {current} / {total}", "running",
+                )
             except Exception:
                 pass
 
         elif "最后一步：封装双语 MKV" in line:
             self._set_progress(88, "封装双语 MKV…")
+            self._set_card("translate", 92, "封装双语 MKV…", "running")
+
+        elif "=== 一键出片完成" in line:
+            self._set_card("translate", 100, "双语 MKV 完成", "done")
 
     # --------------------------------------------------------
     # Page: japanese
@@ -3024,9 +3077,202 @@ class Onkoku(tk.Tk):
     def _build_api_engine(self, parent):
         tk.Frame(parent, bg=STROKE_SOFT, height=1).pack(fill="x", padx=12, pady=(10, 0))
 
+        head = tk.Frame(parent, bg=LAYER)
+        head.pack(fill="x", padx=12, pady=(10, 2))
+
+        tk.Label(
+            head, text="配置", bg=LAYER, fg=TEXT_3,
+            font=(FONT_UI, 9), width=6, anchor="w",
+        ).pack(side="left")
+
+        self.api_box = tk.Frame(
+            head, bg=BG, cursor="hand2",
+            highlightthickness=1, highlightbackground=STROKE,
+        )
+        self.api_box.pack(side="left", padx=(10, 8))
+
+        self.api_label = tk.Label(
+            self.api_box, text=self._api_name(), bg=BG, fg=TEXT,
+            font=(FONT_UI, 9), cursor="hand2",
+        )
+        self.api_label.pack(side="left", padx=(9, 4), pady=4)
+
+        arrow = tk.Label(
+            self.api_box, text="▾", bg=BG, fg=TEXT_3,
+            font=(FONT_MONO, 8), cursor="hand2",
+        )
+        arrow.pack(side="right", padx=(0, 8))
+
+        for widget in (self.api_box, self.api_label, arrow):
+            widget.bind("<Button-1>", self._show_api_menu)
+
+        self.api_save_btn = Btn(
+            head, "保存", self._save_api_now, style="standard",
+            height=26, padx=14, bg=LAYER,
+        )
+        self.api_save_btn.pack(side="right")
+
         self._field_row(parent, "API URL", self.api_url_var, divider=True)
         self._field_row(parent, "API KEY", self.api_key_var, show="*", divider=True)
         self._field_row(parent, "MODEL", self.api_model_var, divider=False)
+
+    def _api_name(self):
+        configs = getattr(self, "api_configs", None) or []
+        index = getattr(self, "api_active", 0)
+
+        if 0 <= index < len(configs):
+            return configs[index].get("name") or f"配置 {index + 1}"
+
+        return "未命名"
+
+    def _show_api_menu(self, _event=None):
+        popup = getattr(self, "_api_popup", None)
+
+        if popup is not None:
+            self._close_popup(popup)
+            self._api_popup = None
+            return
+
+        popup = tk.Toplevel(self)
+        popup.overrideredirect(True)
+        popup.configure(bg=STROKE)
+        self._api_popup = popup
+
+        body = tk.Frame(popup, bg=LAYER)
+        body.pack(fill="both", expand=True, padx=1, pady=1)
+
+        for index, entry in enumerate(self.api_configs):
+            label = entry.get("name") or f"配置 {index + 1}"
+            active = index == self.api_active
+
+            row = tk.Frame(body, bg=LAYER, cursor="hand2")
+            row.pack(fill="x")
+
+            text = tk.Label(
+                row, text=("●  " if active else "    ") + label,
+                bg=LAYER, fg=ACCENT if active else TEXT,
+                font=(FONT_UI, 9), anchor="w", cursor="hand2",
+            )
+            text.pack(side="left", padx=(10, 0), pady=8)
+
+            sub = tk.Label(
+                row, text=entry.get("model") or "未填模型",
+                bg=LAYER, fg=TEXT_3, font=(FONT_MONO, 7), cursor="hand2",
+            )
+            sub.pack(side="right", padx=(0, 10))
+
+            for widget in (row, text, sub):
+                widget.bind(
+                    "<Button-1>",
+                    lambda _e, i=index: self._switch_api(i),
+                )
+
+        tk.Frame(body, bg=STROKE_SOFT, height=1).pack(fill="x", padx=8, pady=4)
+
+        add = tk.Label(
+            body, text="+  新建配置", bg=LAYER, fg=TEXT_2,
+            font=(FONT_UI, 9), anchor="w", cursor="hand2",
+        )
+        add.pack(fill="x", padx=10, pady=8)
+        add.bind("<Button-1>", lambda _e: self._add_api())
+
+        width = 300
+        height = body.winfo_reqheight()
+        x = self.api_box.winfo_rootx()
+        y = self.api_box.winfo_rooty() + self.api_box.winfo_height() + 4
+
+        popup.geometry(f"{width}x{height}+{x}+{y}")
+
+        self._bind_popup_close(popup)
+
+    def _switch_api(self, index):
+        # 先把当前输入框的内容落到旧配置上，再切
+        self._save_translation_config()
+
+        if 0 <= index < len(self.api_configs):
+            self.api_active = index
+            active = self.api_configs[index]
+
+            self.api_url_var.set(active.get("url", ""))
+            self.api_key_var.set(active.get("key", ""))
+            self.api_model_var.set(active.get("model", ""))
+
+            if self._alive(getattr(self, "api_label", None)):
+                self.api_label.configure(text=self._api_name())
+
+        # 再存一次，把新选中的索引记下来（第一次 save 用的还是旧索引）
+        self._save_translation_config()
+        self._close_api_popup()
+
+    def _add_api(self):
+        self._save_translation_config()
+
+        name = f"配置 {len(self.api_configs) + 1}"
+        self.api_configs.append({
+            "name": name,
+            "url": self.api_url_var.get(),
+            "key": "",
+            "model": "",
+        })
+        self.api_active = len(self.api_configs) - 1
+
+        self.api_key_var.set("")
+        self.api_model_var.set("")
+
+        if self._alive(getattr(self, "api_label", None)):
+            self.api_label.configure(text=self._api_name())
+
+        self._save_translation_config()
+        self._close_api_popup()
+
+    def _save_api_now(self):
+        self._save_translation_config()
+
+        if self._alive(self.api_save_btn):
+            self.api_save_btn.set_text("已保存")
+
+            def restore():
+                if self._alive(self.api_save_btn):
+                    self.api_save_btn.set_text("保存")
+
+            self.after(1200, restore)
+
+    def _bind_popup_close(self, popup):
+        """点空白处或按 Esc 关掉下拉。"""
+
+        def outside(event):
+            try:
+                if not popup.winfo_exists():
+                    return
+                x, y = popup.winfo_rootx(), popup.winfo_rooty()
+                w, h = popup.winfo_width(), popup.winfo_height()
+                if x <= event.x_root <= x + w and y <= event.y_root <= y + h:
+                    return
+            except tk.TclError:
+                return
+
+            self._close_api_popup()
+
+        self._api_outside = outside
+        popup.bind_all("<Button-1>", outside, add="+")
+        popup.bind("<Escape>", lambda _e: self._close_api_popup())
+
+    def _close_api_popup(self):
+        popup = getattr(self, "_api_popup", None)
+
+        if popup is None:
+            return
+
+        outside = getattr(self, "_api_outside", None)
+        if outside is not None:
+            try:
+                popup.unbind_all("<Button-1>")
+            except tk.TclError:
+                pass
+            self._api_outside = None
+
+        self._close_popup(popup)
+        self._api_popup = None
 
     def _field_row(self, parent, label, variable, show=None, divider=True):
         row = tk.Frame(parent, bg=LAYER)
@@ -3101,9 +3347,26 @@ class Onkoku(tk.Tk):
             translation = config.setdefault("translation", {})
             translation["engine"] = self.engine_var.get()
             translation["model"] = self.model_var.get()
-            translation["api_url"] = self.api_url_var.get()
-            translation["api_key"] = self.api_key_var.get()
-            translation["api_model"] = self.api_model_var.get()
+            # 只有 API 模式才把自己的地址写进 api_url；本地模式那个字段
+            # 指向本地 llama-server，覆盖了翻译会连不上。
+            if self.engine_var.get() == "api":
+                translation["api_url"] = self.api_url_var.get()
+                translation["api_key"] = self.api_key_var.get()
+                translation["api_model"] = self.api_model_var.get()
+
+            # 当前的输入框内容写回选中的那一套配置
+            if getattr(self, "api_configs", None):
+                index = self.api_active
+                if 0 <= index < len(self.api_configs):
+                    self.api_configs[index].update({
+                        "url": self.api_url_var.get(),
+                        "key": self.api_key_var.get(),
+                        "model": self.api_model_var.get(),
+                    })
+
+                translation["apis"] = self.api_configs
+                translation["api_active"] = self.api_active
+
             self._write_config(config)
         except Exception:
             pass
@@ -3501,6 +3764,18 @@ class Onkoku(tk.Tk):
         self.busy = False
         self._process = None
         self._cancelled = False
+
+        # 一键流程跑在首页，两张卡的状态得跟着收尾，否则会一直显示 RUNNING
+        if self._job_page == "home":
+            if cancelled:
+                for key in ("japanese", "translate"):
+                    self._set_card(key, 0, "已取消", "cancelled")
+            elif not ok:
+                for key in ("japanese", "translate"):
+                    card = self._page_state.get(key) or {}
+                    if card.get("state") == "running":
+                        self._set_card(key, card.get("progress", 0),
+                                       "中断", "error")
 
         if cancelled:
             # 用户主动取消：不算错误，不弹框，阶段条退回等待

@@ -148,10 +148,38 @@ def translate_text(text, previous_ja=None, previous_zh=None):
         ""
     )
 
+    # 多套配置：API 模式下以选中的那套为准。本地模式仍然用 api_url
+    # 指向本地服务，不能被这里覆盖。
+    if engine == "api":
+        configs = translation_config.get("apis") or []
+        index = translation_config.get("api_active", 0)
+
+        try:
+            index = int(index)
+        except (TypeError, ValueError):
+            index = 0
+
+        if 0 <= index < len(configs):
+            active = configs[index]
+            api_url = active.get("url") or api_url
+            api_key = active.get("key") or api_key
+
     api_model = translation_config.get(
         "api_model",
         ""
     )
+
+    if engine == "api":
+        configs = translation_config.get("apis") or []
+        index = translation_config.get("api_active", 0)
+
+        try:
+            index = int(index)
+        except (TypeError, ValueError):
+            index = 0
+
+        if 0 <= index < len(configs):
+            api_model = configs[index].get("model") or api_model
 
     model = translation_config.get(
         "model",
