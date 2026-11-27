@@ -410,7 +410,9 @@ def script_command(script, *args):
     if FROZEN:
         return [sys.executable, "--internal-run", script] + tail
 
-    return [sys.executable, str(RESOURCE_DIR / script)] + tail
+    # -u：让子进程的 print 立刻落到管道里。不加的话阶段标记会卡在缓冲区，
+    # 界面上的流程阶段一直不动（GUI 启动的子进程是管道，不是终端）。
+    return [sys.executable, "-u", str(RESOURCE_DIR / script)] + tail
 
 
 def migrate_config():

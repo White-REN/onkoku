@@ -44,7 +44,7 @@ FONT_UI = "Microsoft YaHei UI"
 FONT_MONO = "Consolas"
 
 APP_TITLE = "Onkoku"
-APP_VERSION = "1.4.3"
+APP_VERSION = "1.5.0"
 
 RADIUS = 10       # 卡片
 RADIUS_CTRL = 6   # 控件
@@ -1625,6 +1625,11 @@ class Onkoku(tk.Tk):
                 "log": [], "progress": 0.0, "text": "等待开始",
                 "state": "idle", "stages": [],
             },
+            "home": {
+                "hint": "等待选择视频…",
+                "log": [], "progress": 0.0, "text": "等待开始",
+                "state": "idle", "stages": [],
+            },
         }
 
         self.video_name = None
@@ -2145,8 +2150,59 @@ class Onkoku(tk.Tk):
         config = self._read_config().get("translation", {})
         models = self._local_models()
 
+        banner = Card(body, radius=RADIUS, fill=LAYER, outline="",
+                      padx=4, pady=4)
+        banner.pack(fill="x", pady=(22, 0))
+
+        inner = tk.Frame(banner.body, bg=LAYER)
+        inner.pack(fill="x", padx=16, pady=14)
+
+        head = tk.Frame(inner, bg=LAYER)
+        head.pack(fill="x")
+
+        text = tk.Frame(head, bg=LAYER)
+        text.pack(side="left", fill="x", expand=True)
+
+        tk.Label(
+            text, text="一键出片", bg=LAYER, fg=TEXT,
+            font=(FONT_UI, 13, "bold"), anchor="w",
+        ).pack(fill="x")
+
+        tk.Label(
+            text,
+            text="选一个视频，识别日语、翻译中文、封成双语 MKV",
+            bg=LAYER, fg=TEXT_3, font=(FONT_UI, 9), anchor="w",
+        ).pack(fill="x", pady=(4, 0))
+
+        self.start_pill = Btn(
+            head, "选择视频并开始", self._start_oneshot_from_home,
+            style="accent", height=34, padx=20, bg=LAYER,
+        )
+        self.start_pill.pack(side="right", padx=(16, 0))
+
+        foot = tk.Frame(inner, bg=LAYER)
+        foot.pack(fill="x", pady=(12, 0))
+
+        self.progress = Bar(foot, height=5, bg=LAYER)
+        self.progress.pack(fill="x")
+
+        prow = tk.Frame(foot, bg=LAYER)
+        prow.pack(fill="x", pady=(7, 0))
+
+        self.progress_text = tk.Label(
+            prow, text="等待开始", bg=LAYER, fg=TEXT_3,
+            font=(FONT_UI, 9), anchor="w",
+        )
+        self.progress_text.pack(side="left")
+
+        self.progress_value = tk.Label(
+            prow, text="0%", bg=LAYER, fg=ACCENT,
+            font=(FONT_MONO, 8, "bold"),
+        )
+        self.progress_value.pack(side="right")
+
         cards = tk.Frame(body, bg=BG)
-        cards.pack(fill="x", pady=(26, 0))
+        cards.pack(fill="x", pady=(14, 0))
 
         cards.grid_columnconfigure(0, weight=1, uniform="home")
         cards.grid_columnconfigure(1, minsize=14)
@@ -2531,6 +2587,84 @@ class Onkoku(tk.Tk):
         except OSError:
             pass
 
+    # --------------------------------------------------------
+    # One-click (首页横幅)
+    # --------------------------------------------------------
+
+    def _start_oneshot_from_home(self):
+        """横幅按钮：空闲时选文件并开跑，运行中则当作取消。"""
+
+        if self.busy:
+            self._cancel_job()
+            return
+
+        file_path = filedialog.askopenfilename(
+            title="选择视频",
+            filetypes=[
+                ("视频文件", "*.mp4 *.mkv *.avi *.mov *.webm *.flv"),
+                ("所有文件", "*.*"),
+            ],
+        )
+
+        if not file_path:
+            return
+
+        self.selected_video = Path(file_path)
+
+        self._log("")
+        self._log(f"已选择：{self.selected_video.name}")
+
+        self.start_oneshot()
+
+    def start_oneshot(self):
+        if not self._guard_start():
+            return
+
+        if self.selected_video is None:
+            messagebox.showwarning("提示", "请先选择视频文件。")
+            return
+
+        self._launch(
+            "一键出片",
+            paths.script_command("main.py", "--full", self.selected_video),
+            self._on_oneshot_line,
+        )
+
+    def _on_oneshot_line(self, line):
+        if "=== 第 1 步：语音识别" in line:
+            self._set_progress(2, "语音识别…")
+
+        elif "[WHISPER_PROGRESS]" in line:
+            try:
+                payload = line.split("[WHISPER_PROGRESS]", 1)[1].strip()
+                current, total = payload.split("/")
+                ratio = int(current) / max(1, int(total))
+                self._set_progress(2 + ratio * 48, f"语音识别 {current} / {total}")
+            except Exception:
+                pass
+
+        elif "=== 第 2 步：生成 SRT" in line:
+            self._set_progress(52, "断句与时间轴…")
+
+        elif "复用已生成的日文字幕" in line:
+            self._set_progress(56, "启动翻译引擎…")
+
+        elif "[TRANSLATE_PROGRESS]" in line:
+            try:
+                payload = line.split("[TRANSLATE_PROGRESS]", 1)[1].strip()
+                current, total = payload.split("/")
+                ratio = int(current) / max(1, int(total))
+                self._set_progress(56 + ratio * 30, f"翻译 {current} / {total}")
+            except Exception:
+                pass
+
+        elif "最后一步：封装双语 MKV" in line:
+            self._set_progress(88, "封装双语 MKV…")
+
+    # --------------------------------------------------------
+    # Page: japanese
+    # --------------------------------------------------------
+
     def _page_japanese(self):
         body = self._page_body()
 
@@ -2645,9 +2779,10 @@ class Onkoku(tk.Tk):
         self.log_panel = LogPanel(body, "OUTPUT", bg=BG)
         self.log_panel.pack(fill="both", expand=True, pady=(16, 0))
 
-    def _stage_row(self, parent, number, name, cn_name, divider=True):
+    def _stage_row(self, parent, number, name, cn_name, divider=True,
+                   compact=False):
         row = tk.Frame(parent, bg=LAYER)
-        row.pack(fill="x", padx=12, pady=11)
+        row.pack(fill="x", padx=12, pady=7 if compact else 11)
 
         tk.Label(
             row, text=f"{number:02d}", bg=LAYER, fg=TEXT_3,
@@ -3235,6 +3370,13 @@ class Onkoku(tk.Tk):
             target=paths.kill_tree, args=(pid,), daemon=True,
         ).start()
 
+    def _idle_button_text(self):
+        return {
+            "japanese": "开始处理",
+            "translate": "开始翻译",
+            "home": "选择视频并开始",
+        }.get(self.current_page, "开始处理")
+
     def _guard_start(self):
         if self.busy:
             messagebox.showwarning(
@@ -3291,6 +3433,9 @@ class Onkoku(tk.Tk):
         env = os.environ.copy()
         env["PYTHONIOENCODING"] = "utf-8"
         env["PYTHONUTF8"] = "1"
+        # 不加这个，子进程的 stdout 是块缓冲的，阶段标记要等缓冲区满才出来，
+        # 界面上的流程阶段就会一直停在 WAIT
+        env["PYTHONUNBUFFERED"] = "1"
 
         try:
             process = subprocess.Popen(
@@ -3365,7 +3510,7 @@ class Onkoku(tk.Tk):
             if self._alive(self.start_pill):
                 self.start_pill.set_state("normal")
                 self.start_pill.set_text(
-                    "开始处理" if self.current_page == "japanese" else "开始翻译"
+                    self._idle_button_text()
                 )
 
             self._apply_progress(0, "已取消")
@@ -3381,7 +3526,7 @@ class Onkoku(tk.Tk):
         if self._alive(self.start_pill):
             self.start_pill.set_state("normal")
             self.start_pill.set_text(
-                "开始处理" if self.current_page == "japanese" else "开始翻译"
+                self._idle_button_text()
             )
 
         if ok:

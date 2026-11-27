@@ -228,7 +228,12 @@ def run_command(command):
 # Japanese subtitle
 # ============================================================
 
-def generate_japanese_subtitle(input_video):
+def generate_japanese_subtitle(input_video, mux=True):
+    """识别 + 断句，默认再封一个日语 MKV。
+
+    一键流程里不留中间 MKV（两小时片子复制一遍要 4~5 分钟），
+    所以 mux=False 时只返回 SRT 路径。
+    """
 
     input_video = Path(input_video)
 
@@ -289,6 +294,11 @@ def generate_japanese_subtitle(input_video):
     # Step 3
     # --------------------------------------------------------
 
+    if not mux:
+        print()
+        print("=== 跳过日语 MKV 封装（一键流程最后统一封）===")
+        return srt_file
+
     print()
     print("=== 第 3 步：封装 MKV ===")
 
@@ -330,7 +340,70 @@ def generate_japanese_subtitle(input_video):
 # Translation
 # ============================================================
 
-def translate_subtitle(input_mkv):
+def full_pipeline(input_video):
+    """一键：识别 → 断句 → 翻译 → 双语封装。
+
+    和「先跑日语字幕、再跑翻译」相比少两次整片复制：
+    中间不落日语 MKV，最后一次性封两条字幕。两小时片子省 8~10 分钟。
+    """
+
+    input_video = Path(input_video).resolve()
+
+    print()
+    print("========================================")
+    print("       一键出片（日语字幕 + 中文翻译）")
+    print("========================================")
+
+    transcribe_dir = None
+    translate_dir = None
+    ok = False
+
+    try:
+        ja_srt = generate_japanese_subtitle(input_video, mux=False)
+        transcribe_dir = paths.TEMP_DIR
+
+        zh_srt = translate_subtitle(input_video, srt_file=ja_srt, mux=False)
+        translate_dir = paths.TEMP_DIR
+
+        output_file = input_video.with_name(
+            f"{input_video.stem}.ja.zh.mkv"
+        )
+
+        print()
+        print("=== 最后一步：封装双语 MKV ===")
+
+        run_command(
+            paths.script_command(
+                "mux.py", "--bilingual",
+                input_video, ja_srt, zh_srt, output_file,
+            )
+        )
+
+        if not output_file.exists():
+            raise RuntimeError(f"没有找到输出文件：{output_file}")
+
+        ok = True
+
+        print()
+        print("=== 一键出片完成 ===")
+        print()
+        print("双语文件：")
+        print(output_file)
+
+    finally:
+        if translate_dir is not None:
+            paths.release_temp_dir("translate", translate_dir, keep=not ok)
+
+        if transcribe_dir is not None:
+            paths.release_temp_dir("transcribe", transcribe_dir, keep=not ok)
+
+
+def translate_subtitle(input_mkv, srt_file=None, mux=True):
+    """翻译日语字幕。
+
+    srt_file 传进来就跳过「从 MKV 提取字幕」那一步（一键流程直接用
+    刚生成的字幕）；mux=False 时不封双语 MKV，只返回中文字幕路径。
+    """
 
     input_mkv = Path(input_mkv).resolve()
 
@@ -377,13 +450,21 @@ def translate_subtitle(input_mkv):
                 f"未知的翻译引擎：{engine}"
             )
 
-        print()
-        print("=== 第 1 步：提取日文字幕 ===")
+        reused_srt = srt_file is not None
 
-        srt_file = (
-            TEMP_DIR
-            / f"{input_mkv.stem}.ja.srt"
-        )
+        if reused_srt:
+            srt_file = Path(srt_file)
+            print()
+            print("=== 第 1 步：复用已生成的日文字幕 ===")
+            print(srt_file)
+        else:
+            print()
+            print("=== 第 1 步：提取日文字幕 ===")
+
+            srt_file = (
+                TEMP_DIR
+                / f"{input_mkv.stem}.ja.srt"
+            )
 
         extract_command = [
             str(FFMPEG),
@@ -397,7 +478,8 @@ def translate_subtitle(input_mkv):
             str(srt_file),
         ]
 
-        run_command(extract_command)
+        if not reused_srt:
+            run_command(extract_command)
 
         if not srt_file.exists():
             raise RuntimeError(
@@ -460,6 +542,12 @@ def translate_subtitle(input_mkv):
             raise RuntimeError(
                 f"没有找到中文字幕：{zh_srt_file}"
             )
+
+        if not mux:
+            print()
+            print("=== 跳过双语封装（由一键流程统一封）===")
+            ok = True
+            return zh_srt_file
 
         print()
         print("=== 第 4 步：加入中文字幕 ===")
@@ -539,7 +627,11 @@ def translate_subtitle(input_mkv):
 
             print("本地翻译引擎已关闭")
 
-        if ok:
+        if ok and not mux:
+            # 一键流程还要用这份中文字幕，只放锁不删文件，交给调用方收尾
+            paths.release_temp_dir("translate", TEMP_DIR, keep=True)
+
+        elif ok:
             paths.release_temp_dir("translate", TEMP_DIR)
 
             print()
@@ -564,6 +656,15 @@ if __name__ == "__main__":
         print("  python main.py <视频文件>")
         print("  python main.py --translate <日语字幕 MKV>")
         sys.exit(1)
+
+    if sys.argv[1] == "--full":
+
+        if len(sys.argv) < 3:
+            print("错误：缺少视频文件。")
+            sys.exit(1)
+
+        full_pipeline(sys.argv[2])
+        sys.exit(0)
 
     if sys.argv[1] == "--translate":
 
