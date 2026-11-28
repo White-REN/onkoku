@@ -4,6 +4,7 @@ import socket
 import time
 import urllib.error
 import urllib.request
+import wave
 import subprocess
 import re
 import json
@@ -359,9 +360,69 @@ def build_windows(
 # 4. 提取音频窗口
 # =========================
 
+_AUDIO_READER = None
+_AUDIO_FAILED = False
+
+
+def _open_audio():
+    """打开整片音频（16k / 单声道 / 16bit WAV），按帧切片用。
+
+    以前每个窗口起一次 ffmpeg，一部两小时的片子要起几百上千个进程，
+    光进程开销就一两分钟。音频本身很小（两小时约 230MB），直接按帧读。
+    """
+
+    global _AUDIO_READER, _AUDIO_FAILED
+
+    if _AUDIO_READER is not None:
+        return _AUDIO_READER
+
+    if _AUDIO_FAILED:
+        return None
+
+    try:
+        reader = wave.open(str(AUDIO), "rb")
+
+        if reader.getnchannels() != 1 or reader.getframerate() != 16000:
+            reader.close()
+            _AUDIO_FAILED = True
+            return None
+
+    except (OSError, wave.Error):
+        _AUDIO_FAILED = True
+        return None
+
+    _AUDIO_READER = reader
+    return reader
+
+
 def extract_audio(start_ms, end_ms, output_file):
     duration_ms = end_ms - start_ms
 
+    reader = _open_audio()
+
+    if reader is not None:
+        frames_per_ms = 16  # 16000 帧 / 1000 毫秒
+
+        start_frame = max(0, int(start_ms * frames_per_ms))
+        count = int(duration_ms * frames_per_ms)
+
+        total = reader.getnframes()
+        if start_frame >= total:
+            start_frame = max(0, total - 1)
+        count = min(count, total - start_frame)
+
+        reader.setpos(start_frame)
+        data = reader.readframes(count)
+
+        with wave.open(str(output_file), "wb") as window:
+            window.setnchannels(1)
+            window.setsampwidth(2)
+            window.setframerate(16000)
+            window.writeframes(data)
+
+        return
+
+    # 音频形态不对（比如上游换过参数）时退回 ffmpeg，保证还能跑
     start_seconds = start_ms / 1000
     duration_seconds = duration_ms / 1000
 
