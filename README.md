@@ -20,12 +20,12 @@
 
 - Windows 10 / 11，64 位
 - 内存 8GB 以上（16GB 更稳）
-- 磁盘：安装约 2.2GB，加翻译模型 3~6GB
+- 磁盘：安装约 1.5GB，加翻译模型再占 1~5.8GB
 - 显卡可选。有独显会快很多，没有也能跑（CPU）
 
 ## 安装
 
-从 [Releases](../../releases) 下载 `Onkoku-x.y.z-Setup.exe`，双击安装。安装包 1.45GB，里面已经带了语音识别模型，装完就能做日语字幕。
+从 [Releases](../../releases) 下载 `Onkoku-x.y.z-Setup.exe`，双击安装。安装包约 0.9GB，里面已经带了语音识别模型，装完就能做日语字幕。
 
 首次打开如果没装翻译模型，会弹一个选择框，按显存推荐一档，点下载即可。
 
@@ -102,11 +102,11 @@ runtime/
 
 ```
 models/
-├── ggml-large-v3-turbo.bin     whisper 大模型，约 1.6GB
+├── ggml-ja-1.5b-q4_0.bin       whisper 日语特化模型（q4_0），约 0.89GB
 └── ggml-silero-v6.2.0.bin      Silero VAD，约 0.9MB
 ```
 
-前者来自 [whisper.cpp 的模型下载脚本](https://github.com/ggerganov/whisper.cpp/tree/master/models)，后者来自 [ggml-org/whisper-vad](https://huggingface.co/ggml-org/whisper-vad)。
+前者是把 whisper large-v3 蒸馏到日语上的 1.5B 版本（q4_0 量化，实测比 large-v3-turbo 更适合日语对白），后者来自 [ggml-org/whisper-vad](https://huggingface.co/ggml-org/whisper-vad)。
 
 这两个文件会打进安装包，所以体积下不来。
 
