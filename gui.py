@@ -2650,6 +2650,9 @@ class Onkoku(tk.Tk):
         if not self._guard_start():
             return
 
+        if not self._ensure_translation_ready():
+            return
+
         if self.selected_video is None:
             messagebox.showwarning("提示", "请先选择视频文件。")
             return
@@ -3646,6 +3649,36 @@ class Onkoku(tk.Tk):
             "home": "选择视频并开始",
         }.get(self.current_page, "开始处理")
 
+    def _ensure_translation_ready(self):
+        """开跑前检查翻译引擎配置。
+
+        选的是 API 但没填地址或模型时，早点拦下来。否则任务会跑完识别、
+        封完日语字幕，最后在翻译那一步报「API 模式没有设置 api_model」，
+        前面几分钟全白费。
+        """
+
+        if self.engine_var.get() != "api":
+            return True
+
+        url = self.api_url_var.get().strip()
+        model = self.api_model_var.get().strip()
+
+        if url and model:
+            # 输入框里可能改了但还没落盘，translate.py 读的是 config.json
+            self._save_translation_config()
+            return True
+
+        missing = "API URL" if not url else "MODEL"
+
+        messagebox.showwarning(
+            "翻译引擎还没配好",
+            f"当前用的是 API 引擎，但 {missing} 是空的。\n\n"
+            "请到「设置」页的翻译引擎里填好再开始，"
+            "或者把引擎切回本地模型。",
+        )
+
+        return False
+
     def _guard_start(self):
         if self.busy:
             messagebox.showwarning(
@@ -3985,6 +4018,9 @@ class Onkoku(tk.Tk):
 
     def start_translation(self):
         if not self._guard_start():
+            return
+
+        if not self._ensure_translation_ready():
             return
 
         if self.selected_mkv is None:
