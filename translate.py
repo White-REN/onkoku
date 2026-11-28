@@ -1,5 +1,6 @@
 from pathlib import Path
 import json
+from collections import deque
 import re
 import sys
 import urllib.request
@@ -96,36 +97,84 @@ def format_timeline(start, end):
     return f"{one(start)} --> {one(end)}"
 
 
-def build_prompt(text, previous_ja=None, previous_zh=None):
-    """带上一条日语/译文作为上下文。
+# 上下文窗口：往前带几条（含译文）、往后带几条（只有日语）
+CONTEXT_BEFORE = 2
+CONTEXT_AFTER = 2
 
-    断句是按 20 字切的，一句日语经常被拆成两条。逐条翻译时，后一条不知道
-    前一条讲什么，人称、称谓、术语会飘（实测 8 处里 3 处不一致：店主/老板娘、
-    家臣/武家、器具/器械）。带上一条做锚点就能对齐，而且**不额外耗时**——
-    实测 44 条 16.7 秒 vs 不带的 16.1 秒。
 
-    也试过「多条一批 + 编号」：格式能 100% 对齐，但反而更慢（18.5s，因为
-    标号本身也要生成），还会丢句子（「已经决定」整句没翻）、自己加说话人
-    前缀（「佐纪：」）、把「勝先生」原样留在中文里。所以没采用。
+def build_prompt(text, history=None, ahead=None):
+    """带上前后文做锚点，输出仍然只有当前这一条。
+
+    之前只带「上一条」。断句是按长度切的，一句日语常被拆成两条甚至三条，
+    只带前一条时，被拆开的后半句仍然不知道主语和称谓，翻出来人称会飘。
+    现在往前带两条（日语 + 已出的译文），往后带两条日语——后面的只作为
+    语境，明确告诉模型「不要翻译」，避免它多输出。
+
+    注意：这是「给更多输入语境」，仍然一条一请求。曾经试过「多条一批 +
+    编号输出」，格式能对齐但更慢（18.5s vs 16.7s），还会丢句、加说话人
+    前缀、把专有名词原样留在中文里，所以没采用。
     """
+
     lines = [
         "将下面的日语字幕翻译成自然、准确、符合影视对白习惯的简体中文。",
-        "字幕来自连续对白，请参考上一条的用语、人称和称谓，保持前后一致。",
+        "字幕来自连续对白，请参考前后文，保持人称、称谓和术语一致。",
         "只输出这一条的中文译文，不要解释，不要添加引号，不要输出日文。",
         "",
     ]
 
-    if previous_ja:
-        lines.append(f"上一条日语：{previous_ja}")
-        lines.append(f"上一条译文：{previous_zh or '（无）'}")
+    if history:
+        lines.append("【上文】")
+
+        for ja, zh in history:
+            lines.append(f"日语：{ja}")
+            lines.append(f"译文：{zh or '（未译）'}")
+
         lines.append("")
 
-    lines.append(f"日语：{text}")
+    if ahead:
+        lines.append("【下文，仅供理解，不要翻译】")
+
+        for ja in ahead:
+            lines.append(f"日语：{ja}")
+
+        lines.append("")
+
+    # 目标必须放在最后、并以「译文：」收尾：否则模型会顺着上面的
+    # 「日语：/译文：」列表继续写，实测 227 条里有 14 条把提示词本身
+    # 当成了译文输出
+    lines.append(f"【待翻译】日语：{text}")
+    lines.append("译文：")
 
     return "\n".join(lines)
 
 
-def translate_text(text, previous_ja=None, previous_zh=None):
+def clean_translation(raw):
+    """把模型的多余输出切掉。
+
+    带了前后文之后，模型偶尔会顺着提示词继续写「日语：…」「【下文】」这类
+    结构。这里只保留第一行有效译文，遇到标记就截断。
+    """
+
+    if not raw:
+        return ""
+
+    text = raw.strip()
+
+    for marker in ("【上文】", "【下文", "【待翻译】", "日语：", "译文：", "【"):
+        position = text.find(marker)
+
+        if position > 0:
+            text = text[:position]
+
+    # 只留第一行，去掉模型自己加的行首标记和引号
+    text = text.splitlines()[0].strip() if text.splitlines() else ""
+    text = text.lstrip("译文：: ").strip()
+    text = text.strip("「」\"'“”")
+
+    return text
+
+
+def translate_text(text, history=None, ahead=None):
 
     config = load_config()
 
@@ -188,8 +237,8 @@ def translate_text(text, previous_ja=None, previous_zh=None):
 
     prompt = build_prompt(
         text,
-        previous_ja,
-        previous_zh,
+        history,
+        ahead,
     )
 
     if engine == "local":
@@ -266,9 +315,8 @@ def translate_text(text, previous_ja=None, previous_zh=None):
 
     try:
 
-        translated = (
+        translated = clean_translation(
             result["choices"][0]["message"]["content"]
-            .strip()
         )
 
     except (
@@ -506,8 +554,15 @@ def translate_srt(input_file):
 
     done = len(existing)
 
-    # 续传时，上一句的译文要从已有的输出里接着用，否则续上的第一条会丢上下文
-    previous_zh = existing[-1][2] if existing else None
+    # 续传时把已经翻过的最后几条补进上下文，否则续上的第一条仍然「没有上文」
+    history = deque(maxlen=CONTEXT_BEFORE)
+
+    for position in range(max(0, done - CONTEXT_BEFORE), done):
+        if position < len(blocks):
+            history.append((
+                blocks[position][2],
+                existing[position][2] if position < len(existing) else "",
+            ))
 
     if done:
         print(
@@ -568,19 +623,22 @@ def translate_srt(input_file):
                 f"{subtitle_text}"
             )
 
-            previous_ja = (
-                blocks[index - 1][2]
-                if index > 0
-                else None
-            )
+            upcoming = []
+
+            for step in range(1, CONTEXT_AFTER + 1):
+                if index + step < total:
+                    following = blocks[index + step][2]
+
+                    if following:
+                        upcoming.append(following)
 
             translated = translate_text(
                 subtitle_text,
-                previous_ja,
-                previous_zh,
+                list(history),
+                upcoming,
             )
 
-            previous_zh = translated
+            history.append((subtitle_text, translated))
 
             print(
                 f"    → {translated}"
