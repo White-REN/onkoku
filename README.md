@@ -1,6 +1,6 @@
 # Onkoku（音刻）
 
-把声音刻成字。给视频生成日语字幕，再把日语字幕翻译成中文。全程本地跑，不联网。
+把声音刻成字。给视频生成日语字幕，再翻译成中文——也可以一步跑完。全程本地跑，不联网。
 
 ![License](https://img.shields.io/badge/License-GPL--3.0-blue.svg)
 
@@ -62,7 +62,7 @@
 %LOCALAPPDATA%\Onkoku\models
 ```
 
-字幕翻译页的模型下拉框里有「下载 / 更换模型…」，随时可以换。
+设置页的翻译模型下拉框里有「下载 / 更换模型…」，随时可以换。
 
 **用 API 翻译**：设置页把引擎切到 API，可以存多套配置（地址 / 密钥 / 模型），
 下拉切换、点「保存」落盘。没填模型时点开始会被拦下来提示，不会白跑前面几步。
@@ -126,6 +126,7 @@ translate.py      调本地 llama-server 或 API 翻译
 
 build.py          一键打包
 installer/        Inno Setup 脚本
+run-dev.bat       源码启动（设好运行库路径再跑 gui.py，不用装）
 ```
 
 打包后的流水线脚本是以数据文件形式随包分发的，由 `app.py --internal-run <脚本>` 用 `runpy` 执行。这意味着 PyInstaller 不会分析它们的依赖，`onkoku.spec` 里用 `ast` 扫描脚本的 import 自动生成 `hiddenimports`。
@@ -135,7 +136,7 @@ installer/        Inno Setup 脚本
 | 组件 | 用途 | 许可 |
 |---|---|---|
 | [whisper.cpp](https://github.com/ggerganov/whisper.cpp) | 语音识别 | MIT |
-| [Whisper large-v3-turbo](https://huggingface.co/openai/whisper-large-v3-turbo) | 识别模型 | MIT |
+| [whisper-ja-1.5B](https://huggingface.co/efwkjn/whisper-ja-1.5B) | 识别模型（日语特化蒸馏版，本项目用 q4_0 量化） | 基于 Whisper，见仓库 |
 | [Silero VAD](https://github.com/snakers4/silero-vad) | 语音活动检测 | MIT |
 | [llama.cpp](https://github.com/ggerganov/llama.cpp) | 本地推理 | MIT |
 | [SudachiPy](https://github.com/WorksApplications/SudachiPy) | 日语分词 | Apache-2.0 |
@@ -171,6 +172,6 @@ GPL 要求分发二进制时能获取到对应组件的源码，各组件出处�
 
 **杀软报毒** — PyInstaller 打包的程序常被误报，加信任即可。
 
-**翻译很慢** — 说明在用 CPU。到「字幕翻译」页换成更小的模型档位（1.8B），或者确认显卡驱动支持 Vulkan。
+**翻译很慢** — 先看设置页的硬件信息里后端是不是 Vulkan。显示 CPU 说明没吃到显卡；是 Vulkan 但仍然慢，多半是显存被别的程序占了（模型要 5GB 左右），关掉浏览器或换 1.8B 档。
 
 **升级后桌面图标还是旧的** — Windows 图标缓存没失效。覆盖安装时 exe 路径没变，shell 会继续用缓存里的旧图标。命令行跑一次 `ie4uinit.exe -show` 即可；1.1.0 之后的安装包在装完时会自动通知 shell 刷新，不会再有这个问题。
