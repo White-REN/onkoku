@@ -1651,6 +1651,39 @@ def resolve_overlaps(subtitles):
     return result
 
 
+def fix_quotes(subtitles):
+    """清掉不成对的「」『』。
+
+    Whisper 偶尔会吐出一个孤零零的引号，比如「…サイコシス…」或句首的
+    「」です…————实测 1348 条里有 24 条是这样。断句把成对的引号拆到
+    两条上时，也会变成各带一半。
+
+    处理原则：同一条里成对的保留（「ショーシャンクの空に」这种是正常引用），
+    不成对的整条清掉，宁可没有引号也不要半个。
+    """
+
+    if not subtitles:
+        return []
+
+    for subtitle in subtitles:
+        text = subtitle.get("text") or ""
+
+        for opening, closing in (("「", "」"), ("『", "』")):
+
+            if text.count(opening) == text.count(closing):
+                continue
+
+            text = text.replace(opening, "").replace(closing, "")
+
+        # 句首的右括号、句尾的左括号，同样是断句切出来的残渣
+        text = text.lstrip("」』")
+        text = text.rstrip("「『")
+
+        subtitle["text"] = text
+
+    return [item for item in subtitles if item.get("text")]
+
+
 def optimize_timing(subtitles):
     if not subtitles:
         return []
@@ -2244,6 +2277,15 @@ def main(video_name=None):
     subtitles = optimize_timing(
         subtitles
     )
+
+    cleaned = fix_quotes(subtitles)
+
+    if len(cleaned) != len(subtitles):
+        print(
+            f"\n清掉 {len(subtitles) - len(cleaned)} 条只剩引号残渣的字幕"
+        )
+
+    subtitles = cleaned
 
     for subtitle in subtitles:
         print(
