@@ -1660,6 +1660,9 @@ def fix_quotes(subtitles):
 
     处理原则：同一条里成对的保留（「ショーシャンクの空に」这种是正常引用），
     不成对的整条清掉，宁可没有引号也不要半个。
+
+    顺带把中文式书名号《》〈〉去掉：Whisper 偶尔会把专有名词标成
+    《キング・キャン》这种，说话人其实只是在喊名字。
     """
 
     if not subtitles:
@@ -1667,6 +1670,12 @@ def fix_quotes(subtitles):
 
     for subtitle in subtitles:
         text = subtitle.get("text") or ""
+
+        # 中文式书名号《》〈〉会混进日语转录里，实测是 Whisper 自己加的
+        # （《キング・キャン》这种，说话人只是在喊名字）。日语字幕不用这两个
+        # 符号，也无法判断它是不是真在引用，直接去掉，只留文字
+        for mark in ("《", "》", "〈", "〉"):
+            text = text.replace(mark, "")
 
         for opening, closing in (("「", "」"), ("『", "』")):
 
