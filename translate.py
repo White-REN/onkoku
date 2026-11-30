@@ -1,5 +1,7 @@
 from pathlib import Path
 import json
+import os
+import time
 from collections import deque
 import re
 import sys
@@ -301,6 +303,8 @@ def translate_text(text, history=None, ahead=None):
         method="POST",
     )
 
+    started = time.time()
+
     try:
 
         with urllib.request.urlopen(
@@ -316,6 +320,12 @@ def translate_text(text, history=None, ahead=None):
 
         raise RuntimeError(
             f"翻译 API 请求失败：{e}"
+        )
+
+    if os.environ.get("ONKOKU_DEBUG_TIME"):
+        print(
+            f"[TIME] {time.time() - started:.2f}s",
+            flush=True,
         )
 
     try:
