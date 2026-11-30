@@ -130,6 +130,57 @@ def measure_gain(input_video):
     return max(-20.0, min(20.0, gain))
 
 
+def has_center_channel(input_video):
+    """判断音轨是否有独立的中置声道（5.1 / 7.1 / 3.0）。
+
+    电影混音里对白基本都在中置声道。直接下混成单声道，会把环绕声的音乐和
+    音效一起叠进来，信噪比掉一大截——实测同一段 2 分钟音频，下混版把
+    「お嬢ちゃん」听成「処女」、句子还断成碎片，只取中置则整句都对。
+    """
+
+    result = subprocess.run(
+        [str(FFMPEG), "-hide_banner", "-i", str(input_video)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        creationflags=paths.quiet_flags(),
+    )
+
+    for line in (result.stderr or "").splitlines():
+        if "Audio:" in line and "Stream #" in line:
+            return any(
+                token in line
+                for token in ("7.1", "5.1", "3.0")
+            )
+
+    return False
+
+
+def mean_volume_db(path):
+    """读整体平均音量，用来判断中置声道是不是空的。"""
+
+    result = subprocess.run(
+        [
+            str(FFMPEG),
+            "-hide_banner",
+            "-i", str(path),
+            "-af", "volumedetect",
+            "-f", "null",
+            "-",
+        ],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        creationflags=paths.quiet_flags(),
+    )
+
+    match = re.search(r"mean_volume://s*(-?[//d.]+) dB", result.stderr or "")
+
+    return float(match.group(1)) if match else 0.0
+
+
 def extract_full_audio(input_video):
     print("\n=== 提取音频 ===")
     print(f"输入：{input_video}")
@@ -142,31 +193,55 @@ def extract_full_audio(input_video):
     # ——它要的是把轻声对白抬起来，不是精细的动态压缩。
     gain = measure_gain(input_video) if NORMALIZE_AUDIO else 0.0
 
-    audio_filter = f"volume={gain:.1f}dB" if abs(gain) >= 0.5 else None
+    center_only = has_center_channel(input_video)
 
-    if audio_filter:
+    if center_only:
+        print("检测到中置声道，只取对白声道")
+
+    if abs(gain) >= 0.5:
         print(f"响度补偿：{gain:+.1f} dB")
 
-    cmd = [
-        str(FFMPEG),
-        "-y",
-        "-i", str(input_video),
-        "-vn",
-        *(["-af", audio_filter] if audio_filter else []),
-        "-ar", "16000",
-        "-ac", "1",
-        "-c:a", "pcm_s16le",
-        str(AUDIO),
-    ]
+    def run(use_center):
+        filters = []
 
-    result = subprocess.run(
-        cmd,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        creationflags=paths.quiet_flags(),
-    )
+        if use_center:
+            filters.append("pan=mono|c0=FC")
+
+        if abs(gain) >= 0.5:
+            filters.append(f"volume={gain:.1f}dB")
+
+        cmd = [
+            str(FFMPEG),
+            "-y",
+            "-i", str(input_video),
+            "-vn",
+            "-map", "0:a:0",
+            *(["-af", ",".join(filters)] if filters else []),
+            "-ar", "16000",
+            "-ac", "1",
+            "-c:a", "pcm_s16le",
+            str(AUDIO),
+        ]
+
+        return subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            creationflags=paths.quiet_flags(),
+        )
+
+    result = run(center_only)
+
+    # 有些片的对白放在左右声道，中置是空的；抽出来一片静音就别硬用
+    if result.returncode == 0 and center_only:
+
+        if mean_volume_db(AUDIO) < -45:
+
+            print("中置声道几乎是静音，退回整体下混")
+
+            result = run(False)
 
     if result.returncode != 0:
         print(result.stderr)

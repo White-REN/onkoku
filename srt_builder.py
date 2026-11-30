@@ -1688,6 +1688,10 @@ def fix_quotes(subtitles):
         text = text.lstrip("」』")
         text = text.rstrip("「『")
 
+        # 行首行尾孤零零的「・」（Whisper 用它标停顿），中间的不能动，
+        # 「ロード・オブ・ザ・リング」这种要靠它
+        text = text.strip("・")
+
         subtitle["text"] = text
 
     return [item for item in subtitles if item.get("text")]
