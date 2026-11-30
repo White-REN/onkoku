@@ -14,7 +14,7 @@
 ;   %LOCALAPPDATA%\Onkoku\models
 
 #define AppName        "Onkoku"
-#define AppVersion     "2.1.0"
+#define AppVersion     "2.2.0"
 #define AppPublisher   "REN"
 #define AppExeName     "Onkoku.exe"
 #define AppId          "{{95B3E7CD-7ED5-482C-8335-C82372B5DC29}"
