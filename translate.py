@@ -125,6 +125,8 @@ def build_prompt(text, history=None, ahead=None):
         "原文是机器自动转写的，可能有同音字、人名或术语识别错误。"
         "遇到明显说不通的地方，按上下文判断它实际说的是什么再翻译，"
         "不要把错字照搬进译文。",
+        "人名、地名、乐队名、游戏名这类专有名词，用音译或保留原文，"
+        "不要按字面译成普通名词（片假名的乐队名不要翻成日用品）。",
         "只输出这一条的中文译文，不要解释，不要加引号，不要输出日文。",
         "",
     ]
@@ -181,37 +183,25 @@ def clean_translation(raw):
     return text
 
 
-def translate_text(text, history=None, ahead=None):
+def resolve_endpoint():
+    """解析当前翻译配置，返回 (url, key, model)。"""
 
     config = load_config()
+    translation_config = config["translation"]
 
-    translation_config = (
-        config["translation"]
-    )
-
-    engine = translation_config.get(
-        "engine",
-        "local"
-    )
-
+    engine = translation_config.get("engine", "local")
     api_url = translation_config.get(
-        "api_url",
-        "http://127.0.0.1:8080/v1/chat/completions"
+        "api_url", "http://127.0.0.1:8080/v1/chat/completions"
     )
-
-    api_key = translation_config.get(
-        "api_key",
-        ""
-    )
+    api_key = translation_config.get("api_key", "")
 
     # 多套配置：API 模式下以选中的那套为准。本地模式仍然用 api_url
     # 指向本地服务，不能被这里覆盖。
     if engine == "api":
         configs = translation_config.get("apis") or []
-        index = translation_config.get("api_active", 0)
 
         try:
-            index = int(index)
+            index = int(translation_config.get("api_active", 0))
         except (TypeError, ValueError):
             index = 0
 
@@ -220,33 +210,8 @@ def translate_text(text, history=None, ahead=None):
             api_url = active.get("url") or api_url
             api_key = active.get("key") or api_key
 
-    api_model = translation_config.get(
-        "api_model",
-        ""
-    )
-
-    if engine == "api":
-        configs = translation_config.get("apis") or []
-        index = translation_config.get("api_active", 0)
-
-        try:
-            index = int(index)
-        except (TypeError, ValueError):
-            index = 0
-
-        if 0 <= index < len(configs):
-            api_model = configs[index].get("model") or api_model
-
-    model = translation_config.get(
-        "model",
-        "HY-MT2-7B-Q4_K_M.gguf"
-    )
-
-    prompt = build_prompt(
-        text,
-        history,
-        ahead,
-    )
+    api_model = translation_config.get("api_model", "")
+    model = translation_config.get("model", "HY-MT2-7B-Q4_K_M.gguf")
 
     if engine == "local":
         request_model = model
@@ -254,101 +219,70 @@ def translate_text(text, history=None, ahead=None):
     elif engine == "api":
 
         if not api_model:
-            raise RuntimeError(
-                "API 模式没有设置 api_model。"
-            )
+            raise RuntimeError("API 模式没有设置 api_model。")
 
         request_model = api_model
 
     else:
+        raise RuntimeError(f"未知的翻译引擎：{engine}")
 
-        raise RuntimeError(
-            f"未知的翻译引擎：{engine}"
-        )
+    return api_url, api_key, request_model
 
+
+def complete(prompt, max_tokens=256, clean=True):
+    """发一次请求，返回模型输出的文本。"""
+
+    api_url, api_key, request_model = resolve_endpoint()
 
     body = {
         "model": request_model,
-        "messages": [
-            {
-                "role": "user",
-                "content": prompt,
-            }
-        ],
+        "messages": [{"role": "user", "content": prompt}],
         "temperature": 0.1,
         "top_p": 0.6,
-        "max_tokens": 256,
+        "max_tokens": max_tokens,
         "stream": False,
     }
 
+    data = json.dumps(body, ensure_ascii=False).encode("utf-8")
 
-    data = json.dumps(
-        body,
-        ensure_ascii=False
-    ).encode("utf-8")
-
-    headers = {
-        "Content-Type": "application/json",
-    }
+    headers = {"Content-Type": "application/json"}
 
     if api_key:
-        headers["Authorization"] = (
-            f"Bearer {api_key}"
-        )
+        headers["Authorization"] = f"Bearer {api_key}"
 
     request = urllib.request.Request(
-        api_url,
-        data=data,
-        headers=headers,
-        method="POST",
+        api_url, data=data, headers=headers, method="POST"
     )
 
     started = time.time()
 
     try:
 
-        with urllib.request.urlopen(
-            request,
-            timeout=120,
-        ) as response:
-
-            result = json.loads(
-                response.read().decode("utf-8")
-            )
+        with urllib.request.urlopen(request, timeout=120) as response:
+            result = json.loads(response.read().decode("utf-8"))
 
     except Exception as e:
-
-        raise RuntimeError(
-            f"翻译 API 请求失败：{e}"
-        )
+        raise RuntimeError(f"翻译 API 请求失败：{e}")
 
     if os.environ.get("ONKOKU_DEBUG_TIME"):
-        print(
-            f"[TIME] {time.time() - started:.2f}s",
-            flush=True,
-        )
+        print(f"[TIME] {time.time() - started:.2f}s", flush=True)
 
     try:
+        content = result["choices"][0]["message"]["content"]
 
-        translated = clean_translation(
-            result["choices"][0]["message"]["content"]
-        )
+    except (KeyError, IndexError, TypeError):
+        raise RuntimeError(f"翻译 API 返回格式异常：\n{result}")
 
-    except (
-        KeyError,
-        IndexError,
-        TypeError
-    ):
+    return clean_translation(content) if clean else (content or "").strip()
 
-        raise RuntimeError(
-            f"翻译 API 返回格式异常：\n{result}"
-        )
+
+def translate_text(text, history=None, ahead=None):
+
+    prompt = build_prompt(text, history, ahead)
+    translated = complete(prompt)
 
     if not translated:
-
-        raise RuntimeError(
-            "翻译 API 返回了空译文"
-        )
+        raise RuntimeError("翻译 API 返回了空译文")
 
     return translated
 
