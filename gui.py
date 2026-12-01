@@ -1685,7 +1685,7 @@ class Onkoku(tk.Tk):
 
         self.engine_var = tk.StringVar(value=config.get("engine", "local"))
         self.model_var = tk.StringVar(
-            value=config.get("model", "Hy-MT2-7B-Q4_K_M.gguf")
+            value=config.get("model", "Hy-MT3-7B-Q4_K_M.gguf")
         )
         # 多套 API 配置：老配置里只有一个 api_url/api_key/api_model，
         # 第一次读的时候把它迁成「默认」这一条，免得用户重填。
@@ -2114,7 +2114,7 @@ class Onkoku(tk.Tk):
             },
             "translation": {
                 "engine": "local",
-                "model": "Hy-MT2-7B-Q4_K_M.gguf",
+                "model": "Hy-MT3-7B-Q4_K_M.gguf",
                 "api_url": "http://127.0.0.1:8080/v1/chat/completions",
                 "api_key": "",
                 "api_model": "",

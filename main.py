@@ -46,12 +46,30 @@ def get_translation_model():
         / model_name
     )
 
-    if not model_path.exists():
-        raise FileNotFoundError(
-            f"找不到翻译模型：{model_path}"
-        )
+    if model_path.exists():
+        return model_path
 
-    return model_path
+    # 配置里记的模型文件没了（换了推荐档位、或者用户手工删了）：
+    # 退到目录里体积最大的那个，而不是直接报错——大模型的质量一般更好，
+    # 而且用户能感知到的行为是「接着能跑」，不是「打不开」
+    fallback = sorted(
+        (
+            path for path in paths.USER_MODEL_DIR.glob("*.gguf")
+            if path.is_file()
+        ),
+        key=lambda path: path.stat().st_size,
+        reverse=True,
+    )
+
+    if fallback:
+        print(
+            f"配置里的模型不存在：{model_name}，改用 {fallback[0].name}"
+        )
+        return fallback[0]
+
+    raise FileNotFoundError(
+        f"找不到翻译模型：{model_path}"
+    )
 
 
 # ============================================================

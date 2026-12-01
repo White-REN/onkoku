@@ -22,61 +22,51 @@ from pathlib import Path
 import paths
 
 
-# 四个档位，按显存推荐。只做建议——用户可以在对话框里选别的，
+# 按显存推荐。只做建议——用户可以在对话框里选别的，
 # 也可以自己准备任意 gguf 丢进目录。
 #
-# 文件来自 HuggingFace 的官方仓库 tencent/Hy-MT2-{7B,1.8B}-GGUF，
+# 文件来自 HuggingFace 的官方仓库 tencent/Hy-MT3-7B-GGUF，
 # sha256 用的是 HF 的 lfs.oid（就是文件内容的 sha256，已拿本地 Q4 校验过）。
 # hf-mirror.com 是国内镜像，主站连不上时会自动切换。
-HF_7B = "https://huggingface.co/tencent/Hy-MT2-7B-GGUF/resolve/main"
-HF_18B = "https://huggingface.co/tencent/Hy-MT2-1.8B-GGUF/resolve/main"
-MIRROR_7B = "https://hf-mirror.com/tencent/Hy-MT2-7B-GGUF/resolve/main"
-MIRROR_18B = "https://hf-mirror.com/tencent/Hy-MT2-1.8B-GGUF/resolve/main"
+#
+# 只放 7B 三档：1.8B 扛不住带【上文】【下文】的结构化提示词，会复述提示词
+# 并且错行（实测），要用得单独做一套简化提示词，暂时不进推荐表。
+HF_7B = "https://huggingface.co/tencent/Hy-MT3-7B-GGUF/resolve/main"
+MIRROR_7B = "https://hf-mirror.com/tencent/Hy-MT3-7B-GGUF/resolve/main"
 
 REQUIRED = [
     {
-        "key": "small_q8",
-        "filename": "Hy-MT2-1.8B-Q8_0.gguf",
-        "size": 1908528192,
-        "url": f"{HF_18B}/Hy-MT2-1.8B-Q8_0.gguf",
-        "mirrors": [f"{MIRROR_18B}/Hy-MT2-1.8B-Q8_0.gguf"],
-        "sha256": "5c3fe0b1408a5ceb0143184ef247b11b579c525f4b02b060e6c851bb76fef1a4",
-        "label": "1.8B · Q8_0",
-        "tier": "CPU",
-        "note": "纯 CPU 也能跑，只是慢",
-    },
-    {
-        "key": "small_q4",
-        "filename": "Hy-MT2-1.8B-Q4_K_M.gguf",
-        "size": 1133080448,
-        "url": f"{HF_18B}/Hy-MT2-1.8B-Q4_K_M.gguf",
-        "mirrors": [f"{MIRROR_18B}/Hy-MT2-1.8B-Q4_K_M.gguf"],
-        "sha256": "dc5f44fcf1fa496ee7ad725982c0c8c553a4de00259b53af84c4b89fb0c06699",
-        "label": "1.8B · Q4_K_M",
+        "key": "iq2",
+        "filename": "Hy-MT3-7B-IQ2.gguf",
+        "size": 3868365664,
+        "url": f"{HF_7B}/Hy-MT3-7B-IQ2.gguf",
+        "mirrors": [f"{MIRROR_7B}/Hy-MT3-7B-IQ2.gguf"],
+        "sha256": "78a1aea29301d7aab917ce9fe29ed22f37713ea4c2a61bd0459d307930977e50",
+        "label": "7B · IQ2",
         "tier": "< 8GB",
-        "note": "体积最小，质量略降",
+        "note": "体积最小，6GB 显存也装得下，速度略慢",
     },
     {
         "key": "q4",
-        "filename": "Hy-MT2-7B-Q4_K_M.gguf",
-        "size": 4624648896,
-        "url": f"{HF_7B}/Hy-MT2-7B-Q4_K_M.gguf",
-        "mirrors": [f"{MIRROR_7B}/Hy-MT2-7B-Q4_K_M.gguf"],
-        "sha256": "9f96256500f3fc1ab4d64336b58f52a949a95ad7516b0c229476eef782f9f77b",
+        "filename": "Hy-MT3-7B-Q4_K_M.gguf",
+        "size": 5145531232,
+        "url": f"{HF_7B}/Hy-MT3-7B-Q4_K_M.gguf",
+        "mirrors": [f"{MIRROR_7B}/Hy-MT3-7B-Q4_K_M.gguf"],
+        "sha256": "e08a5098918c6615e1a84fbe714637237bfdc832e17761bdde4bb65878eb17c9",
         "label": "7B · Q4_K_M",
         "tier": "8GB",
         "note": "速度与质量平衡",
     },
     {
-        "key": "q6",
-        "filename": "HY-MT2-7B-Q6_K.gguf",
-        "size": 6164482720,
-        "url": f"{HF_7B}/HY-MT2-7B-Q6_K.gguf",
-        "mirrors": [f"{MIRROR_7B}/HY-MT2-7B-Q6_K.gguf"],
-        "sha256": "88ef0aba59952a4cfe4be36cb5baf797dbb370bc60e9dcbd7297036021e52831",
-        "label": "7B · Q6_K",
+        "key": "q8",
+        "filename": "Hy-MT3-7B-Q8_0.gguf",
+        "size": 8725748608,
+        "url": f"{HF_7B}/Hy-MT3-7B-Q8_0.gguf",
+        "mirrors": [f"{MIRROR_7B}/Hy-MT3-7B-Q8_0.gguf"],
+        "sha256": "f116ef733c802630375183ba5f6c8f92506f2d354ed708f5b2b9efb7cf621849",
+        "label": "7B · Q8_0",
         "tier": "12GB+",
-        "note": "翻译质量最好，占显存多",
+        "note": "精度最高，占显存多",
     },
 ]
 
