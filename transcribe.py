@@ -537,6 +537,48 @@ def extract_audio(start_ms, end_ms, output_file):
 _server_broken = False
 
 
+def read_whisper_prompt():
+    """读用户填的专名词表，整理成 whisper 能吃的单行提示。
+
+    whisper 的 initial_prompt 只能占上下文窗口的一半（固定 224 token），
+    日文大约 120~180 字就顶满，超出部分会被静默截断。所以这里先截断并
+    明确告知，而不是让它悄悄吃掉后面的词。
+
+    作用：whisper 对提示里的词有很强的词频偏置，把角色名、专有名词喂进去，
+    能直接压掉同音误识别（实测「お嬢ちゃん」会被听成「処女」这类）。
+    """
+
+    raw = os.environ.get("ONKOKU_WHISPER_PROMPT", "").strip()
+
+    if not raw:
+        return ""
+
+    # 支持「日文=中文」的写法：whisper 只吃左边的日文原词，
+    # 右边是给翻译用的译名，这里用不上
+    words = []
+
+    for line in raw.replace("，", "\n").replace(",", "\n").splitlines():
+
+        line = line.strip()
+
+        if not line:
+            continue
+
+        words.append(line.split("=", 1)[0].strip())
+
+    prompt = "、".join(words)
+
+    if len(prompt) > 180:
+        print(
+            f"专名词表过长（{len(prompt)} 字），"
+            "超出 whisper 提示上限，只保留前 180 字"
+        )
+
+        prompt = prompt[:180]
+
+    return prompt
+
+
 def server_available():
     """能不能用常驻服务。没有 whisper-server.exe 就退回逐窗口起进程。"""
 
@@ -570,13 +612,19 @@ def start_whisper_server():
 
     port = SERVER_PORT or pick_free_port()
 
+    whisper_prompt = read_whisper_prompt()
+
     command = [
         str(WHISPER_SERVER),
         "-m", str(WHISPER_MODEL),
         "-l", "ja",
         "-t", "8",
         "--port", str(port),
+        *(["--prompt", whisper_prompt] if whisper_prompt else []),
     ]
+
+    if whisper_prompt:
+        print(f"专名提示：{whisper_prompt}")
 
     SERVER_URL = f"http://127.0.0.1:{port}/inference"
 
@@ -772,6 +820,8 @@ def run_whisper(audio_file, output_prefix):
 def run_whisper_cli(audio_file, output_prefix):
     """逐窗口起进程跑一次 whisper-cli。"""
 
+    whisper_prompt = read_whisper_prompt()
+
     cmd = [
         str(WHISPER_EXE),
 
@@ -779,6 +829,8 @@ def run_whisper_cli(audio_file, output_prefix):
         "-f", str(audio_file),
 
         "-l", "ja",
+
+        *(["--prompt", whisper_prompt] if whisper_prompt else []),
 
         # JSON
         "-ojf",

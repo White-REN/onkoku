@@ -44,7 +44,7 @@ FONT_UI = "Microsoft YaHei UI"
 FONT_MONO = "Consolas"
 
 APP_TITLE = "Onkoku"
-APP_VERSION = "2.2.0"
+APP_VERSION = "2.5.0"
 
 RADIUS = 10       # 卡片
 RADIUS_CTRL = 6   # 控件
@@ -1123,8 +1123,8 @@ MODEL_DIALOG_COPY = {
 class ModelDialog(tk.Toplevel):
     """模型安装提示。
 
-    kind="translate"：列出四个档位，按显存推荐一个。只做建议——用户可以在
-    四档里随便选，也可以自己准备 gguf 丢进目录。
+    kind="translate"：列出三个档位，按显存推荐一个。只做建议——用户可以在
+    三档里随便选，也可以自己准备 gguf 丢进目录。
     kind="subtitle"：字幕模型缺失属于安装不完整，只提示重新安装。
     """
 
@@ -1687,6 +1687,10 @@ class Onkoku(tk.Tk):
         self.model_var = tk.StringVar(
             value=config.get("model", "Hy-MT3-7B-Q4_K_M.gguf")
         )
+        # 专名词表：喂给 whisper 的 initial_prompt，压同音误识别
+        self.prompt_var = tk.StringVar(
+            value=config.get("whisper_prompt", "")
+        )
         # 多套 API 配置：老配置里只有一个 api_url/api_key/api_model，
         # 第一次读的时候把它迁成「默认」这一条，免得用户重填。
         configs = config.get("apis") or []
@@ -1773,6 +1777,13 @@ class Onkoku(tk.Tk):
         darken_titlebar(self)
 
     def _on_close(self):
+        # 输入框还带着焦点时直接点右上角关闭，FocusOut 不一定来得及触发，
+        # 专名词表之类的改动会丢。退出前补存一次
+        try:
+            self._save_translation_config()
+        except Exception:
+            pass
+
         if self.busy:
             if not messagebox.askyesno(
                 "任务进行中",
@@ -2503,6 +2514,51 @@ class Onkoku(tk.Tk):
         # 识别模型和翻译引擎放在一张卡里：两者都是「选一个模型让它跑」，
         # 拆成两块会让翻译模型出现两次（MODEL 里一次、ENGINE 里一次）。
         models = section("MODEL")
+
+        # 专名词表：交给 whisper 当 initial_prompt，压同音误识别
+        tk.Label(
+            models, text="专名词表", bg=LAYER, fg=TEXT,
+            font=(FONT_UI, 10), anchor="w",
+        ).pack(fill="x")
+
+        tk.Label(
+            models,
+            text="每行一个「日文=中文」。左边喂给语音识别纠音，"
+                 "右边作为固定译名交给翻译。只写日文也行，那就只起纠音作用。",
+
+            bg=LAYER, fg=TEXT_3, font=(FONT_UI, 9), anchor="w",
+            justify="left", wraplength=560,
+        ).pack(fill="x", pady=(4, 6))
+
+        prompt_box = tk.Frame(
+            models, bg=BG, highlightthickness=1, highlightbackground=STROKE
+        )
+        prompt_box.pack(fill="x")
+
+        prompt_entry = tk.Entry(
+            prompt_box, textvariable=self.prompt_var, bg=BG, fg=TEXT,
+            insertbackground=ACCENT, relief="flat", bd=0,
+            highlightthickness=0, font=(FONT_MONO, 9),
+        )
+        prompt_entry.pack(fill="x", padx=9, pady=5)
+        prompt_entry.bind(
+            "<FocusIn>",
+            lambda _e: prompt_box.configure(highlightbackground=ACCENT_DIM),
+        )
+        prompt_entry.bind(
+            "<FocusOut>",
+            lambda _e: (
+                prompt_box.configure(highlightbackground=STROKE),
+                self._save_translation_config(),
+            ),
+        )
+
+        tk.Label(
+            models, text="例：お嬢ちゃん=大小姐   ミゲル=米格尔   ONE OK ROCK", bg=LAYER,
+            fg=TEXT_3, font=(FONT_MONO, 8), anchor="w",
+        ).pack(fill="x", pady=(6, 0))
+
+        tk.Frame(models, bg=STROKE_SOFT, height=1).pack(fill="x", pady=(14, 0))
 
         tier = paths.transcribe_tier()
         tier_entry = paths.TRANSCRIBE_TIERS[tier]
@@ -3356,6 +3412,7 @@ class Onkoku(tk.Tk):
             translation = config.setdefault("translation", {})
             translation["engine"] = self.engine_var.get()
             translation["model"] = self.model_var.get()
+            translation["whisper_prompt"] = self.prompt_var.get().strip()
             # 只有 API 模式才把自己的地址写进 api_url；本地模式那个字段
             # 指向本地 llama-server，覆盖了翻译会连不上。
             if self.engine_var.get() == "api":
@@ -3694,6 +3751,10 @@ class Onkoku(tk.Tk):
         return True
 
     def _launch(self, name, command, on_line):
+        # 专名词表通过环境变量传给子进程：--full 和 --translate 两条路都覆盖，
+        # 不用改 CLI 签名，也不用在 transcribe.py 里再读一次配置
+        os.environ["ONKOKU_WHISPER_PROMPT"] = self.prompt_var.get().strip()
+
         self.busy = True
         self.job_name = name
         self._cancelled = False

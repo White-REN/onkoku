@@ -1,4 +1,6 @@
 from pathlib import Path
+import os
+import socket
 import subprocess
 import sys
 import shutil
@@ -76,13 +78,30 @@ def get_translation_model():
 # Basic
 # ============================================================
 
-def _spawn_llama_server(translation_model, device_id):
+def find_free_port():
+    """让系统分配一个空闲端口。
+
+    写死 8080 有个坑：用户机器上开着代理、Docker 或残留的 llama-server 时，
+    健康检查会连上别人的服务并显示「引擎已就绪」，随后每个翻译请求都发错地方。
+    whisper-server 那边早就改成动态端口了，llama 这段一直漏着。
+    """
+
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+def _spawn_llama_server(translation_model, device_id, port):
 
     command = [
         str(LLAMA_SERVER),
 
         "-m",
         str(translation_model),
+
+        "--host", "127.0.0.1",
+
+        "--port", str(port),
 
         "--jinja",
 
@@ -154,11 +173,17 @@ def start_llama_server():
 
     last_error = None
 
+    llama_port = find_free_port()
+
+    # 子进程（translate.py）通过这个环境变量找到端口，不用改 CLI 签名
+    os.environ["ONKOKU_LLAMA_PORT"] = str(llama_port)
+
     for index, (device_id, label) in enumerate(attempts):
 
         process = _spawn_llama_server(
             translation_model,
             device_id,
+            llama_port,
         )
 
         print(
@@ -166,7 +191,7 @@ def start_llama_server():
         )
 
         try:
-            wait_for_llama_server(process)
+            wait_for_llama_server(process, llama_port)
             print(f"本地翻译引擎已就绪（{label}）")
             return process
 
@@ -190,13 +215,13 @@ def start_llama_server():
         "llama-server 启动失败。"
     )
 
-def wait_for_llama_server(process):
+def wait_for_llama_server(process, port):
     import time
     import urllib.request
 
-    print("等待本地翻译引擎启动...")
+    print(f"等待本地翻译引擎启动（127.0.0.1:{port}）...")
 
-    url = "http://127.0.0.1:8080/health"
+    url = f"http://127.0.0.1:{port}/health"
 
     for _ in range(60):
         if process.poll() is not None:
@@ -390,12 +415,29 @@ def full_pipeline(input_video):
         print()
         print("=== 最后一步：封装双语 MKV ===")
 
-        run_command(
-            paths.script_command(
-                "mux.py", "--bilingual",
-                input_video, ja_srt, zh_srt, output_file,
-            )
-        )
+        # 合成「中文在上、日文在下」的单条双语轨：中文长句会被切成多条，
+        # 双轨同时打开时上下行会错位，单轨不会
+        merged_srt = Path(zh_srt).with_name(Path(zh_srt).stem + ".bilingual.srt")
+
+        try:
+            import bilingual
+
+            bilingual.build(ja_srt, zh_srt, merged_srt)
+            print(f"双语字幕：{merged_srt}")
+
+        except Exception as exc:
+            print(f"双语轨合成失败（{exc}），退回两条独立轨")
+            merged_srt = None
+
+        command = [
+            "mux.py", "--bilingual",
+            input_video, ja_srt, zh_srt, output_file,
+        ]
+
+        if merged_srt is not None:
+            command += ["--merged", str(merged_srt)]
+
+        run_command(paths.script_command(*command))
 
         if not output_file.exists():
             raise RuntimeError(f"没有找到输出文件：{output_file}")
@@ -570,23 +612,6 @@ def translate_subtitle(input_mkv, srt_file=None, mux=True):
         print()
         print("=== 第 4 步：加入中文字幕 ===")
 
-        temp_final_mkv = (
-            TEMP_DIR
-            / f"{input_mkv.stem}.final.mkv"
-        )
-
-        run_command(
-            paths.script_command(
-                "mux.py", "--add-subtitle",
-                input_mkv, zh_srt_file, temp_final_mkv,
-            )
-        )
-
-        if not temp_final_mkv.exists():
-            raise RuntimeError(
-                f"没有找到最终文件：{temp_final_mkv}"
-            )
-
         if input_mkv.name.endswith(".ja.mkv"):
 
             output_name = (
@@ -606,10 +631,34 @@ def translate_subtitle(input_mkv, srt_file=None, mux=True):
             / output_name
         )
 
-        shutil.copy2(
-            temp_final_mkv,
-            output_file
-        )
+        # 直接封装到目标目录的 .tmp，成功后 os.replace 改名。
+        # 原来的做法是落到临时目录再 copy2 到目标盘——同一个盘上等于把 17GB
+        # 读写两遍，实测两小时的片子多花 3.5 分钟；os.replace 是纯元数据操作。
+        tmp_output_file = output_file.with_name(output_file.name + ".tmp")
+
+        try:
+            run_command(
+                paths.script_command(
+                    "mux.py", "--add-subtitle",
+                    input_mkv, zh_srt_file, tmp_output_file,
+                )
+            )
+
+            if not tmp_output_file.exists():
+                raise RuntimeError(
+                    f"没有找到封装临时文件：{tmp_output_file}"
+                )
+
+            os.replace(tmp_output_file, output_file)
+
+        finally:
+            # 改名失败（比如目标文件正被播放器占用）时留下的是 .tmp，
+            # 删掉它，别在用户的视频目录里留一个 17GB 的垃圾
+            if tmp_output_file.exists():
+                try:
+                    tmp_output_file.unlink()
+                except OSError:
+                    pass
 
         print()
         print("=== 翻译封装完成 ===")

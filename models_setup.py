@@ -136,15 +136,17 @@ def recommend():
     device = detect_device()
 
     if device is None:
-        return by_key("small_q8"), None
+        # 没有可用独显：7B 跑 CPU 太慢，但仍然给最小的那档，
+        # 用户至少能跑起来（1.8B 扛不住结构化提示词，暂时没有更合适的选择）
+        return by_key("iq2"), None
 
     # 用 MiB 和「厂商标称 GB」比：8098 MiB 的卡是 8GB 卡，按 GiB 算只有 7.9 会被误判
     vram = device["total_mib"]
     if vram >= 12 * 1000:
-        return by_key("q6"), device
+        return by_key("q8"), device
     if vram >= 8 * 1000:
         return by_key("q4"), device
-    return by_key("small_q4"), device
+    return by_key("iq2"), device
 
 
 def by_key(key):

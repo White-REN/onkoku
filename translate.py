@@ -104,6 +104,53 @@ CONTEXT_BEFORE = 2
 CONTEXT_AFTER = 2
 
 
+def load_glossary():
+    """从「日文=中文」里取出译名对照，拼进 system 提示。
+
+    同一个输入框同时喂两边：左边给 whisper 纠音（见 transcribe.py），
+    这里的完整对照给翻译模型定译名。两份都来自 ONKOKU_WHISPER_PROMPT，
+    整片不变，所以 system 段仍然能命中 KV 缓存。
+    """
+
+    raw = os.environ.get("ONKOKU_WHISPER_PROMPT", "").strip()
+
+    if not raw:
+        return ""
+
+    pairs = []
+
+    for line in raw.replace("，", "\n").splitlines():
+
+        if "=" not in line:
+            continue
+
+        japanese, chinese = line.split("=", 1)
+        japanese = japanese.strip()
+        chinese = chinese.strip()
+
+        if japanese and chinese:
+            pairs.append(f"{japanese} → {chinese}")
+
+    if not pairs:
+        return ""
+
+    return "译名对照（原文出现时按右列译，不要意译或音译成别的）：\n" + "\n".join(pairs)
+
+
+BASE_SYSTEM_PROMPT = (
+    "你是日语到简体中文的影视字幕翻译。"
+    "译文要口语化、像人在说话，不逐词直译；短句就译短句，"
+    "不要为了通顺补充原文没有的主语、连词或感叹词。"
+    "字幕来自连续对白，参考前后文保持人称、称谓和术语一致；"
+    "但原文没说主语时，不要擅自断定是谁在说。"
+    "原文是机器自动转写的，可能有同音字、人名或术语识别错误，"
+    "说不通的地方按上下文判断它实际说的是什么再翻，不要照搬错字。"
+    "人名、地名、乐队名、游戏名这类专有名词用音译或保留原文，"
+    "不要按字面译成普通名词。"
+    "只输出中文译文，不要解释，不要加引号，不要输出日文，不要标注说话人。"
+)
+
+
 def build_prompt(text, history=None, ahead=None):
     """带上前后文做锚点，输出仍然只有当前这一条。
 
@@ -117,19 +164,9 @@ def build_prompt(text, history=None, ahead=None):
     前缀、把专有名词原样留在中文里，所以没采用。
     """
 
-    lines = [
-        "将下面的日语字幕翻译成简体中文，用于影视字幕。",
-        "要求：口语化，像人在说话，不要书面语腔，不要逐词直译；"
-        "短句就译短句，不要为了通顺硬加主语或连词。",
-        "字幕来自连续对白，请参考前后文，保持人称、称谓和术语一致。",
-        "原文是机器自动转写的，可能有同音字、人名或术语识别错误。"
-        "遇到明显说不通的地方，按上下文判断它实际说的是什么再翻译，"
-        "不要把错字照搬进译文。",
-        "人名、地名、乐队名、游戏名这类专有名词，用音译或保留原文，"
-        "不要按字面译成普通名词（片假名的乐队名不要翻成日用品）。",
-        "只输出这一条的中文译文，不要解释，不要加引号，不要输出日文。",
-        "",
-    ]
+    # 固定指令在 SYSTEM_PROMPT 里（走 system 消息，能复用 KV 缓存），
+    # 这里只放这次请求独有的内容
+    lines = []
 
     if history:
         lines.append("【上文】")
@@ -190,10 +227,23 @@ def resolve_endpoint():
     translation_config = config["translation"]
 
     engine = translation_config.get("engine", "local")
-    api_url = translation_config.get(
-        "api_url", "http://127.0.0.1:8080/v1/chat/completions"
-    )
+    llama_port = os.environ.get("ONKOKU_LLAMA_PORT", "8080")
+    local_url = f"http://127.0.0.1:{llama_port}/v1/chat/completions"
+
     api_key = translation_config.get("api_key", "")
+
+    # 本地模式永远用动态端口拼出来的地址。配置里那个 api_url 是给 API 模式
+    # 用的历史字段，照抄它会把请求发到写死的 8080——而 llama-server 现在跑在
+    # 系统分配的端口上，症状就是「引擎已就绪」但每个请求都连接被拒
+    if engine == "local":
+        api_url = local_url
+    else:
+        api_url = translation_config.get("api_url") or local_url
+
+    # 是否 llama.cpp 后端，由引擎决定，不能靠 URL 前缀猜：
+    # 用户可能在 API 模式下连 127.0.0.1 上的 Ollama / vLLM / LM Studio，
+    # 它们收到 grammar、cache_prompt 这些 llama.cpp 专有字段会直接 400
+    is_local = engine == "local"
 
     # 多套配置：API 模式下以选中的那套为准。本地模式仍然用 api_url
     # 指向本地服务，不能被这里覆盖。
@@ -226,22 +276,55 @@ def resolve_endpoint():
     else:
         raise RuntimeError(f"未知的翻译引擎：{engine}")
 
-    return api_url, api_key, request_model
+    return api_url, api_key, request_model, is_local
 
 
-def complete(prompt, max_tokens=256, clean=True):
+def build_system_prompt():
+    glossary = load_glossary()
+
+    if glossary:
+        return BASE_SYSTEM_PROMPT + "\n" + glossary
+
+    return BASE_SYSTEM_PROMPT
+
+
+def complete(prompt, max_tokens=256, clean=True, grammar=None,
+             system_prompt=None):
     """发一次请求，返回模型输出的文本。"""
 
-    api_url, api_key, request_model = resolve_endpoint()
+    api_url, api_key, request_model, is_local = resolve_endpoint()
+
+    # 固定指令放 system、只把这一条（这一批）的动态内容放 user：
+    # llama-server 的前缀缓存从 token 0 开始比对，system 段不变就能一直命中，
+    # 每条请求省掉两百多个 token 的 prefill
+    messages = []
+
+    system_prompt = system_prompt or build_system_prompt()
+
+    if system_prompt:
+        messages.append({"role": "system", "content": system_prompt})
+
+    messages.append({"role": "user", "content": prompt})
 
     body = {
         "model": request_model,
-        "messages": [{"role": "user", "content": prompt}],
+        "messages": messages,
         "temperature": 0.1,
         "top_p": 0.6,
         "max_tokens": max_tokens,
         "stream": False,
     }
+
+    if is_local:
+        body["cache_prompt"] = True
+
+    # GBNF 语法约束和 cache_prompt 都是 llama.cpp 专有字段，
+    # 第三方 API 收到未知字段会直接 400，只在本地地址上启用
+    if grammar and not is_local:
+        grammar = None
+
+    if grammar:
+        body["grammar"] = grammar
 
     data = json.dumps(body, ensure_ascii=False).encode("utf-8")
 
@@ -287,13 +370,11 @@ def build_batch_prompt(texts, history=None, ahead=None):
     出现漏字（「时钟的指针」在 8 条一批时变成「钟指正指向」），所以定在 3 条。
     """
 
+    # 翻译规范在 SYSTEM_PROMPT 里，这里只留这一批的格式要求
     lines = [
-        "把下面编号的日语字幕翻译成简体中文，用于影视字幕。",
-        "要求：口语化、像人说话，不逐词直译；参考上下文保持人称和术语一致。",
-        "原文是机器转写，可能有同音字或人名识别错误，说不通的地方按上下文判断。",
-        "人名、地名、乐队名、游戏名用音译或保留原文，不要按字面译成普通名词。",
-        f"严格输出 {len(texts)} 行，每行以对应编号开头（格式「1. 译文」），"
-        "不要解释，不要输出日文，不要合并或省略任何一条。",
+        f"下面有 {len(texts)} 条待翻译，逐条对应输出，"
+        f"每条以「[L序号] 译文」开头（[L1] 到 [L{len(texts)}]），"
+        "不要合并、不要省略、不要解释，不要输出日文，译文里不要带方括号。",
         "",
     ]
 
@@ -317,37 +398,104 @@ def build_batch_prompt(texts, history=None, ahead=None):
     lines.append("【待翻译】")
 
     for position, text in enumerate(texts, 1):
-        lines.append(f"{position}. {text}")
+        lines.append(f"[L{position}] {text}")
 
     lines.append("")
 
     return "\n".join(lines)
 
 
+def build_batch_grammar(count):
+    """生成 GBNF：强制输出 count 行，每行以 [Li] 开头，正文不许换行和方括号。
+
+    这样模型在采样阶段就被锁死格式——Gemini 在评审里指出，纯靠提示词要求
+    编号，模型仍可能把两条短句合并写进 1.、再把第三条拆成两半凑行数，
+    编号齐全但内容整体错位，事后校验查不出来。
+    """
+
+    rules = [
+        "root ::= " + ' "\\n" '.join(f"line{i}" for i in range(1, count + 1)),
+        r"text ::= [^\r\n\[\]]+",
+    ]
+
+    for index in range(1, count + 1):
+        rules.append(f'line{index} ::= "[L{index}] " text')
+
+    return "\n".join(rules)
+
+
+def parse_tagged(text, count):
+    """按 [Li] 切段。允许一条译文内部有换行，遇到下一个标签才切。"""
+
+    found = {}
+    current = None
+
+    for line in text.splitlines():
+
+        match = re.match(r"^\s*\[L(\d+)\]\s*(.*)$", line)
+
+        if match:
+            index = int(match.group(1))
+
+            if index not in range(1, count + 1) or index in found:
+                return None
+
+            current = index
+            found[current] = [match.group(2).strip()]
+            continue
+
+        if current is not None and line.strip():
+            found[current].append(line.strip())
+
+    if len(found) != count:
+        return None
+
+    return [" ".join(found[i]).strip() for i in range(1, count + 1)]
+
+
+def looks_aligned(sources, translations):
+    """字数比例熔断：日译中的字数比通常在 0.4~1.8。
+
+    合并两条会得到一个明显偏长的译文、另一条明显偏短。这一步专门拦
+    「编号齐全但内容错位」——那种情况光看编号是查不出来的。
+    """
+
+    for source, translation in zip(sources, translations):
+
+        if len(source) < 4:
+            continue
+
+        ratio = len(translation) / len(source)
+
+        if ratio < 0.25 or ratio > 2.5:
+            return False
+
+    return True
+
+
 def translate_batch(texts, history=None, ahead=None):
-    """返回译文列表；格式不对返回 None，由调用方退回逐条翻译。"""
+    """返回译文列表；格式或对齐存疑就返回 None，由调用方退回逐条翻译。"""
 
     prompt = build_batch_prompt(texts, history, ahead)
 
-    answer = complete(prompt, max_tokens=120 + 60 * len(texts), clean=False)
+    answer = complete(
+        prompt,
+        max_tokens=120 + 60 * len(texts),
+        clean=False,
+        grammar=build_batch_grammar(len(texts)),
+    )
 
-    found = {}
+    parsed = parse_tagged(answer, len(texts))
 
-    for line in answer.splitlines():
-        match = re.match(r"^\s*(\d{1,2})[.、．:：]\s*(.+)$", line)
-
-        if match:
-            found[int(match.group(1))] = match.group(2).strip()
-
-    if sorted(found) != list(range(1, len(texts) + 1)):
+    if parsed is None:
         return None
 
-    translated = [
-        clean_translation(found[position])
-        for position in range(1, len(texts) + 1)
-    ]
+    translated = [clean_translation(item) for item in parsed]
 
     if any(not item for item in translated):
+        return None
+
+    if not looks_aligned(texts, translated):
         return None
 
     return translated
@@ -433,6 +581,19 @@ def resume_prefix(blocks, output_file):
         # 最后一条只写了一半（进程被杀），丢掉它重新翻
         if not body and blocks[index][2]:
             return done[:index]
+
+    # 断电时最后一条可能连时间轴都没写完（比如截在「00:12:03,100 --> 00:12:」），
+    # 这种残条解析出来虽然能对上序号，但内容不可信。正常的写入每条都以
+    # 空行结尾，文件末尾不是换行就说明最后一条被截断，只丢这一条重翻，
+    # 不要因为半行残渣把整片作废
+    try:
+        raw_text = output_file.read_text(encoding="utf-8-sig")
+    except (OSError, UnicodeDecodeError):
+        return done
+
+    if raw_text and not raw_text.endswith("\n"):
+        print("最后一条像是写了一半，丢掉它重新翻")
+        return done[:-1]
 
     return done
 
@@ -542,9 +703,26 @@ def finalize_srt(output_file, limit=SPLIT_LIMIT):
 
         split_count += 1
 
-    with output_file.open("w", encoding="utf-8") as handle:
-        for index, (number, timeline, body) in enumerate(result, 1):
-            handle.write(f"{index}\n{timeline}\n{body}\n\n")
+    # 先写同目录的 .tmp 再 os.replace：这个函数是全量覆盖整份字幕，
+    # 如果正好在上面的切分阶段断电，直接覆写会把已经翻好的一整片清空
+    tmp_file = output_file.with_name(output_file.name + ".tmp")
+
+    try:
+        with tmp_file.open("w", encoding="utf-8") as handle:
+            for index, (number, timeline, body) in enumerate(result, 1):
+                handle.write(f"{index}\n{timeline}\n{body}\n\n")
+
+            handle.flush()
+            os.fsync(handle.fileno())
+
+        os.replace(tmp_file, output_file)
+
+    finally:
+        if tmp_file.exists():
+            try:
+                tmp_file.unlink()
+            except OSError:
+                pass
 
     return dropped, split_count
 

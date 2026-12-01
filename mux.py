@@ -47,6 +47,9 @@ def mux_to_mkv(input_video, subtitle_file, output_file):
 
         "-disposition:s:0", "default",
 
+        # 这里才是「输出格式」。放在 -i 前面会被当成输入格式，不管用：
+        # 输出名可能是 .mkv.tmp，ffmpeg 认不出 .tmp 后缀会直接报错
+        "-f", "matroska",
         str(output_file),
     ]
 
@@ -74,8 +77,13 @@ def mux_to_mkv(input_video, subtitle_file, output_file):
 
     return output_file
 
-def mux_bilingual(input_video, ja_subtitle, zh_subtitle, output_file):
-    """把日文和中文两条字幕一次封进原片。
+def mux_bilingual(input_video, ja_subtitle, zh_subtitle, output_file,
+                  merged_subtitle=None):
+    """把字幕一次封进原片。
+
+    传了 merged_subtitle 就多封一条「中日双语」轨并设为默认——中文长句被切开
+    时，双轨会上下错位，单轨双行才是大多数播放器的默认表现。纯日文、纯中文
+    两条仍然保留，用户想切也能切。
 
     一键流程里如果复用 mux_to_mkv + add_second_subtitle，同一个两小时片子
     要完整复制两遍视频流（每次 4~5 分钟）。这里一趟搞定：
@@ -93,6 +101,10 @@ def mux_bilingual(input_video, ja_subtitle, zh_subtitle, output_file):
     print(f"视频：{input_video}")
     print(f"日文字幕：{ja_subtitle}")
     print(f"中文字幕：{zh_subtitle}")
+
+    if merged_subtitle:
+        print(f"双语字幕：{merged_subtitle}")
+
     print(f"输出：{output_file}")
 
     cmd = [
@@ -102,24 +114,49 @@ def mux_bilingual(input_video, ja_subtitle, zh_subtitle, output_file):
         "-i", str(input_video),
         "-i", str(ja_subtitle),
         "-i", str(zh_subtitle),
+    ]
 
+    if merged_subtitle:
+        cmd += ["-i", str(merged_subtitle)]
+
+    cmd += [
         "-map", "0:v",
         "-map", "0:a?",
         "-map", "1:0",
         "-map", "2:0",
+    ]
 
+    if merged_subtitle:
+        cmd += ["-map", "3:0"]
+
+    cmd += [
         "-c:v", "copy",
         "-c:a", "copy",
         "-c:s", "srt",
-
         "-metadata:s:s:0", "language=jpn",
         "-metadata:s:s:0", "title=Japanese",
         "-metadata:s:s:1", "language=chi",
         "-metadata:s:s:1", "title=Chinese",
+    ]
 
-        "-disposition:s:0", "default",
-        "-disposition:s:1", "0",
+    if merged_subtitle:
+        cmd += [
+            "-metadata:s:s:2", "language=chi",
+            "-metadata:s:s:2", "title=中日双语",
+            "-disposition:s:0", "0",
+            "-disposition:s:1", "0",
+            "-disposition:s:2", "default",
+        ]
+    else:
+        cmd += [
+            "-disposition:s:0", "default",
+            "-disposition:s:1", "0",
+        ]
 
+    cmd += [
+        # 这里才是「输出格式」。放在 -i 前面会被当成输入格式，不管用：
+        # 输出名可能是 .mkv.tmp，ffmpeg 认不出 .tmp 后缀会直接报错
+        "-f", "matroska",
         str(output_file),
     ]
 
@@ -184,6 +221,9 @@ def add_second_subtitle(
         "-disposition:s:1",
         "default",
 
+        # 这里才是「输出格式」。放在 -i 前面会被当成输入格式，不管用：
+        # 输出名可能是 .mkv.tmp，ffmpeg 认不出 .tmp 后缀会直接报错
+        "-f", "matroska",
         str(output_file),
     ]
 
@@ -235,10 +275,23 @@ if __name__ == "__main__":
 
         args = [a for a in sys.argv[1:] if a != "--bilingual"]
 
+        # --merged <文件>：额外的「中日双语」单轨，会设成默认轨
+        merged = None
+
+        if "--merged" in args:
+            position = args.index("--merged")
+
+            if position + 1 >= len(args):
+                print("--merged 后面要跟字幕文件路径")
+                sys.exit(1)
+
+            merged = Path(args[position + 1])
+            del args[position:position + 2]
+
         if len(args) < 4:
             print(
                 '用法：python mux.py --bilingual '
-                '"视频" "日文字幕" "中文字幕" "输出MKV"'
+                '"视频" "日文字幕" "中文字幕" "输出MKV" [--merged 双语字幕]'
             )
             sys.exit(1)
 
@@ -247,6 +300,7 @@ if __name__ == "__main__":
             Path(args[1]),
             Path(args[2]),
             Path(args[3]),
+            merged,
         )
 
     elif sys.argv[1] == "--add-subtitle":
