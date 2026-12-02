@@ -230,6 +230,18 @@ def ensure_server(env):
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
 
+    # 评测必须和生产走同一条推理路径，否则量出来的耗时没意义
+    os.environ.setdefault("ONKOKU_RUNTIME_DIR", env["ONKOKU_RUNTIME_DIR"])
+    os.environ.setdefault("ONKOKU_MODEL_DIR", env["ONKOKU_MODEL_DIR"])
+
+    try:
+        import models_setup
+
+        _, device = models_setup.recommend()
+        device_id = device.get("id") if device else None
+    except Exception:
+        device_id = None
+
     llama = Path(env["ONKOKU_RUNTIME_DIR"]) / "llama" / "llama-server.exe"
     model_dir = Path(os.environ.get("LOCALAPPDATA", "")) / "Onkoku" / "models"
     model = next(iter(sorted(model_dir.glob("Hy-MT3-*.gguf"), key=lambda x: x.stat().st_size)), None)
@@ -246,7 +258,8 @@ def ensure_server(env):
     process = subprocess.Popen(
         [str(llama), "-m", str(model), "--host", "127.0.0.1",
          "--jinja", "--reasoning", "off", "-fa", "on",
-         "-c", "4096", "-np", "1", "--port", str(port)],
+         "-c", "4096", "-np", "1", "--port", str(port)]
+        + (["--device", device_id, "-ngl", "all"] if device_id else []),
         cwd=str(llama.parent), creationflags=0x08000000,
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
     )
