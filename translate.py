@@ -359,7 +359,12 @@ def complete(prompt, max_tokens=256, clean=True, grammar=None,
     return clean_translation(content) if clean else (content or "").strip()
 
 
-BATCH_SIZE = 3
+# 一篇一句。曾经做过「一次翻 3 条」，实测只快 10%（0.59 vs 0.63 秒/句），
+# 但带来一个查不出来的毛病：模型被 GBNF 强制为很短的碎片输出 [L3] 时，
+# 会把上一行补全的内容再抄一遍。实测第 98 条「涉嫌开具不当处方」被抄成
+# 第 99 条「涉嫌正在开具处方」——原日文并没有重复。
+# 10% 的速度不值得这种跨行污染，何况按句成组翻译之后请求数本来就会减少。
+BATCH_SIZE = 1
 
 
 def build_batch_prompt(texts, history=None, ahead=None):

@@ -136,10 +136,42 @@ def load_tokens(json_file):
         if not raw:
             continue
 
-        valid = [
-            token for token in raw
-            if token["end"] > token["start"]
-        ]
+        # 零长度 token 要补时间戳，不能丢。
+        # 日语的 token 是按字切开的（「会」「合」「の」各一个 token），
+        # whisper 的时间戳粒度给到同一毫秒时 from == to，这些字就会被
+        # 丢掉。实测一个 60 秒片段的 444 个 token 里有 47 个零长度，
+        # 里面全是实义字（会 / 3 / 文 / 書 / 来），最终字幕因此少了
+        # 「会合」的「会」「3文書」等内容。原来的 20% 阈值只在丢得
+        # 特别多时才补救，丢一两个字就静默吞掉了。
+        valid = []
+
+        for index, token in enumerate(raw):
+
+            if token["end"] > token["start"]:
+                valid.append(token)
+                continue
+
+            previous_end = valid[-1]["end"] if valid else None
+
+            next_start = next(
+                (
+                    later["start"] for later in raw[index + 1:]
+                    if later["end"] > later["start"]
+                ),
+                None,
+            )
+
+            start = previous_end if previous_end is not None else token["start"]
+            end = next_start if next_start is not None else start
+
+            if end <= start:
+                end = start + 0.01
+
+            valid.append({
+                "text": token["text"],
+                "start": start,
+                "end": end,
+            })
 
         # ----------------------------------------------------
         # 时间戳退化检测
