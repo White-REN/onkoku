@@ -25,3 +25,6 @@ Thumbs.db
 
 # 构建日志
 *.log
+
+# 评测缓存（识别结果、参考文本）
+eval_cache/
