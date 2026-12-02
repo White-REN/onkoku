@@ -732,6 +732,297 @@ def finalize_srt(output_file, limit=SPLIT_LIMIT):
     return dropped, split_count
 
 
+SENTENCE_END = "。！？!?…」』）"
+
+# 切回去时的落点偏好：先找标点，再找虚词
+SPLIT_PUNCT = "，、；：。！？…"
+
+# 这些字开头通常是新分句的起点，切在它前面不破坏语义
+# 只放"通常开启新分句"的字。的 / 了 / 在 是黏在前面的助词，
+# 切在它们之前会切出「…工作 / 的环境」这种残句
+SPLIT_LEAD = "是和与但而并将被从对就都也还又很太最更所以如果虽然需要应该"
+
+# 切成两半会读不通的双字词。落在这些词中间时左右挪一个字
+CUT_BLOCK = {
+    "必须", "已经", "因为", "所以", "但是", "如果", "虽然", "还是", "就是",
+    "什么", "这个", "那个", "我们", "他们", "可以", "应该", "需要", "没有",
+    "一个", "不是", "这样", "那样", "时候", "现在", "并且", "而且", "或者",
+    "不过", "只是", "才能", "能够", "进行", "开始", "实现", "认为", "觉得",
+    "问题", "情况", "时候", "地方", "东西", "事情", "时间", "环境",
+    "要是", "的话", "一下", "然后", "因为", "怎么", "这样", "那样",
+}
+
+
+def _avoid_bigram(text, cut):
+    """切点落在常用双字词中间时，往左或往右挪一个字。"""
+
+    if cut <= 0 or cut >= len(text):
+        return cut
+
+    if text[cut - 1:cut + 1] not in CUT_BLOCK:
+        return cut
+
+    if cut - 1 > 0:
+        return cut - 1
+
+    if cut + 1 < len(text):
+        return cut + 1
+
+    return cut
+
+
+def collect_sentence(blocks, index, total):
+    """从 index 开始，把连续的碎片攒成一个完整句子。
+
+    规则来自实测：一句话平均被切 5~9 段，72% 的碎片没有句末标点。
+    - 相邻两条间隔 >= 0.65 秒 → 断（停顿就是句子边界）
+    - 上一条以句末标点结尾 → 断
+    - 5 条 / 60 字作为软上限，7 条 / 85 字硬上限
+
+    空行、识别不可靠的条目不参与合并，遇到就断，保持和逐条处理一样的顺序。
+    """
+
+    group = []
+    length = 0
+    cursor = index
+    previous_end = None
+
+    while cursor < total and len(group) < 7:
+
+        number, timeline, text = blocks[cursor]
+
+        if not text:
+            break
+
+        span = timeline_seconds(timeline)
+        start, end = span if span else (0.0, 0.0)
+
+        if previous_end is not None and start - previous_end >= 0.65:
+            break
+
+        duration = (end - start) if span else 3.0
+
+        if is_unreliable(text, duration):
+            break
+
+        # 软上限：已经够 5 条或 60 字，且上一条不是半截话，就断
+        if group and len(group) >= 5 and length >= 60:
+            break
+
+        group.append((number, timeline, text))
+        length += len(text)
+        previous_end = end
+
+        if text.rstrip()[-1:] in SENTENCE_END:
+            break
+
+        if length >= 85:
+            break
+
+        cursor += 1
+
+    return group
+
+
+def _snap_cut(text, position, taken):
+    """在 position 附近找一个不破坏词义的切点。
+
+    优先切在标点之后（标点留给上一句），其次切在虚词之前，
+    都没有就退回原位置。窗口 ±4 字。
+    """
+
+    length = len(text)
+    position = max(1, min(position, length - 1))
+
+    # 第一轮只找标点，窗口放宽到 ±8：标点是天然的句读边界，
+    # 为了够到一个逗号多走几个字，比切在词中间划算
+    for offset in range(0, 9):
+
+        for candidate in (position + offset, position - offset):
+
+            if 0 < candidate < length and candidate not in taken:
+                if text[candidate - 1] in SPLIT_PUNCT:
+                    return candidate
+
+    # 第二轮退到虚词，窗口收窄到 ±4
+    for offset in range(0, 5):
+
+        for candidate in (position + offset, position - offset):
+
+            if 0 < candidate < length and candidate not in taken:
+                if text[candidate] in SPLIT_LEAD:
+                    return candidate
+
+    return position
+
+
+def split_clauses(text):
+    """按中文标点切成小句，标点跟着前一句。"""
+
+    clauses = []
+    buffer = ""
+
+    for char in text:
+
+        buffer += char
+
+        if char in "，、；：。！？…":
+
+            clauses.append(buffer.strip())
+            buffer = ""
+
+    if buffer.strip():
+        clauses.append(buffer.strip())
+
+    return [c for c in clauses if c]
+
+
+def split_translation(text, durations):
+    """把整句译文按各条原字幕分配。
+
+    优先按中文的分句 1:1 分配——日文的碎片边界和中文小句边界大致重合，
+    比单纯按时间比例切更贴合语音。分句数和条数对不上时先合并再拆。
+    """
+
+    text = (text or "").strip()
+
+    if not text or not durations:
+        return None
+
+    if len(durations) == 1:
+        return [text]
+
+    clauses = split_clauses(text)
+    target = len(durations)
+
+    # 小句太少：把最长的一句再拆开
+    while 0 < len(clauses) < target:
+
+        longest = max(range(len(clauses)), key=lambda i: len(clauses[i]))
+
+        if len(clauses[longest]) < 6:
+            break
+
+        piece = clauses[longest]
+        cut = _avoid_bigram(piece, _snap_cut(piece, len(piece) // 2, set()))
+
+        # 切口贴边会切出单字（「然后，要」那样），至少留两个字
+        if cut < 2 or cut > len(piece) - 2:
+            break
+
+        clauses[longest:longest + 1] = [piece[:cut].strip(), piece[cut:].strip()]
+
+    # 小句太多：合并最短的相邻两句，直到数量对上
+    while len(clauses) > target:
+
+        best = min(
+            range(len(clauses) - 1),
+            key=lambda i: len(clauses[i]) + len(clauses[i + 1]),
+        )
+
+        clauses[best:best + 2] = [clauses[best] + clauses[best + 1]]
+
+    if len(clauses) != target:
+        return _split_by_duration(text, durations)
+
+    if any(not clause for clause in clauses):
+        return None
+
+    return _rebalance(clauses)
+
+
+def _split_by_duration(text, durations):
+    """把整句译文按各条原字幕的时长比例切回去。
+
+    中文比日文短的时候（字数少于条数），切不动就返回 None，
+    让调用方退回逐条翻译——硬切只会切出一堆空条。
+    """
+
+    text = (text or "").strip()
+
+    if not text or not durations:
+        return None
+
+    if len(durations) == 1:
+        return [text]
+
+    if len(text) < len(durations) * 2:
+        return None
+
+    total = sum(durations) or len(durations)
+    cuts = []
+    taken = set()
+    accumulated = 0.0
+
+    for duration in durations[:-1]:
+
+        accumulated += duration
+        ideal = len(text) * accumulated / total
+        cut = _avoid_bigram(text, _snap_cut(text, int(round(ideal)), taken))
+
+        # 保证单调、且每条至少留一个字
+        floor = (cuts[-1] if cuts else 0) + 1
+        ceiling = len(text) - (len(durations) - len(cuts) - 1) - 1
+        cut = max(floor, min(cut, ceiling))
+
+        cuts.append(cut)
+        taken.add(cut)
+
+    pieces = []
+    start = 0
+
+    for cut in cuts + [len(text)]:
+        pieces.append(text[start:cut].strip())
+        start = cut
+
+    if any(not piece for piece in pieces):
+        return None
+
+    return _rebalance(pieces)
+
+
+def _rebalance(pieces, min_length=4):
+    """把过短的碎片匀给邻居。
+
+    按时间比例切出来的中文常常一条特别短（「所以」单独一条很难看），
+    从相邻的长条挪两个字过来，总字数不变、条数不变。
+    """
+
+    if len(pieces) < 2:
+        return pieces
+
+    for index in range(len(pieces)):
+
+        if len(pieces[index]) >= min_length:
+            continue
+
+        # 以标点收尾的已经是完整分句了（「然后，」），别为了凑字数把它拆开
+        if pieces[index] and pieces[index][-1] in "，、；：。！？…":
+            continue
+
+        # 优先往后一条借（后一条通常更长）
+        if index + 1 < len(pieces) and len(pieces[index + 1]) > min_length:
+
+            need = min_length - len(pieces[index])
+            move = min(need, len(pieces[index + 1]) - 1)
+
+            pieces[index] += pieces[index + 1][:move]
+            pieces[index + 1] = pieces[index + 1][move:]
+
+            continue
+
+        # 否则从前一条借
+        if index > 0 and len(pieces[index - 1]) > min_length:
+
+            need = min_length - len(pieces[index])
+            move = min(need, len(pieces[index - 1]) - 1)
+
+            pieces[index] = pieces[index - 1][-move:] + pieces[index]
+            pieces[index - 1] = pieces[index - 1][:-move]
+
+    return pieces
+
+
 def translate_srt(input_file):
 
     input_file = Path(input_file)
@@ -831,33 +1122,11 @@ def translate_srt(input_file):
                 index += 1
                 continue
 
-            # 攒一批：往后取连续、非空、识别可靠的条目。遇到空行或不可靠的
-            # 条目就断开，保证写出顺序和进度跟逐条处理时完全一致
-            batch = []
-            cursor = index
-
-            while cursor < total and len(batch) < BATCH_SIZE:
-
-                candidate_number, candidate_timeline, candidate_text = blocks[cursor]
-
-                if not candidate_text:
-                    break
-
-                candidate_span = timeline_seconds(candidate_timeline)
-                candidate_duration = (
-                    (candidate_span[1] - candidate_span[0])
-                    if candidate_span else 3.0
-                )
-
-                if is_unreliable(candidate_text, candidate_duration):
-                    break
-
-                batch.append((
-                    candidate_number,
-                    candidate_timeline,
-                    candidate_text,
-                ))
-                cursor += 1
+            # 按句成组：连续碎片先合成一个完整句子再翻。
+            # 碎片级翻译缺上下文，模型会把半句的含义挪到相邻条去，
+            # 实测第 97 条的「患者的医疗」被译到了第 98 条。
+            batch = collect_sentence(blocks, index, total)
+            cursor = index + len(batch)
 
             upcoming = []
 
@@ -873,19 +1142,25 @@ def translate_srt(input_file):
                 ]
 
             else:
+                sentence = "".join(item[2] for item in batch)
+
                 print(
                     f"[{index + 1}/{total}] "
-                    f"本批 {len(batch)} 条，首条：{batch[0][2]}"
+                    f"整句 {len(batch)} 段：{sentence}"
                 )
 
-                translated_list = translate_batch(
-                    [item[2] for item in batch],
-                    list(history),
-                    upcoming,
-                )
+                whole = translate_text(sentence, list(history), upcoming)
+
+                durations = []
+
+                for item in batch:
+                    span = timeline_seconds(item[1])
+                    durations.append((span[1] - span[0]) if span else 3.0)
+
+                translated_list = split_translation(whole, durations)
 
                 if translated_list is None:
-                    print("    批量输出格式不对，这一批退回逐条重翻")
+                    print("    切不回去，这一句退回逐条翻")
 
                     translated_list = [
                         translate_text(item[2], list(history), upcoming)
