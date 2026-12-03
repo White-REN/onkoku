@@ -1587,6 +1587,26 @@ def is_hallucination(text):
     )
 
 
+LATIN_RE = re.compile(r"[A-Za-z]")
+
+
+def is_foreign_lyric(text):
+    """拉丁字母为主的条目：动画的片头片尾曲、插入歌。
+
+    Whisper 碰到英文歌会硬转成连在一起的字母串（andI'msittingin），
+    既不是日语对白也没法翻译，留着只会污染中文轨。
+    """
+
+    stripped = (text or "").strip()
+
+    if len(stripped) < 8:
+        return False
+
+    latin = len(LATIN_RE.findall(stripped))
+
+    return latin / max(1, len(stripped)) > 0.6
+
+
 REPEAT_PUNCT = "。、，！？!?…‥「」『』（）()・ 　\n\t"
 
 
@@ -2416,6 +2436,18 @@ def main(video_name=None):
     subtitles = drop_repeats(
         subtitles
     )
+
+    before = len(subtitles)
+
+    subtitles = [
+        item for item in subtitles
+        if not is_foreign_lyric(item["text"])
+    ]
+
+    if len(subtitles) != before:
+        print(
+            f"去掉 {before - len(subtitles)} 条外文歌词"
+        )
 
     subtitles = resolve_overlaps(
         subtitles

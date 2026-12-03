@@ -766,6 +766,45 @@ def fold_text(text, limit=20):
     return text[:best] + "\n" + text[best:]
 
 
+MAX_CHARS_PER_SECOND = 6.0
+
+
+def pace_cues(rows, min_gap=0.04):
+    """读不过来的条目稍微延长结束时间。
+
+    中文比日语占字少，但一个 0.8 秒的日文碎片可能翻出 11 个字，
+    按 6 字/秒要 1.8 秒才读得完。动画里这种短促台词特别多，
+    实测 298 条里有 28 条读速超过 6 字/秒，最快 13 字/秒。
+
+    只往后延，不越过下一条的开始时间。
+    """
+
+    for index, row in enumerate(rows):
+
+        span = timeline_seconds(row[1])
+
+        if not span:
+            continue
+
+        start, end = span
+        need = len(row[2].replace("\n", "")) / MAX_CHARS_PER_SECOND
+
+        if end - start >= need:
+            continue
+
+        limit = start + need
+
+        if index + 1 < len(rows):
+            following = timeline_seconds(rows[index + 1][1])
+            if following:
+                limit = min(limit, following[0] - min_gap)
+
+        if limit > end:
+            row[1] = format_timeline(start, limit)
+
+    return rows
+
+
 def finalize_srt(output_file, limit=SPLIT_LIMIT):
     """翻译收尾：去掉跳过的行，把过长的中文切成两条或多条。
 
@@ -805,6 +844,8 @@ def finalize_srt(output_file, limit=SPLIT_LIMIT):
             split_count += 1
 
         result.append([number, timeline, folded])
+
+    result = pace_cues(result)
 
     # 先写同目录的 .tmp 再 os.replace：这个函数是全量覆盖整份字幕，
     # 如果正好在上面的切分阶段断电，直接覆写会把已经翻好的一整片清空
