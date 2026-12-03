@@ -91,6 +91,79 @@ def find_free_port():
         return sock.getsockname()[1]
 
 
+LLAMA_LOG = paths.TEMP_ROOT / "llama-server.log"
+
+# Popen 的 stdout 句柄要一直开着，否则子进程写到一半会失败
+_LLAMA_LOG_HANDLE = None
+
+
+def _kill_stray_servers():
+    """清掉上一轮没退干净的引擎。
+
+    残留的 llama-server 会占着显存，新实例装不下就只能少卸载几层到 GPU，
+    速度掉到 CPU 水平（实测差 5 倍），而且**不会报错**，看起来像是「今天慢」。
+    """
+
+    try:
+        listing = subprocess.run(
+            ["tasklist", "/FI", "IMAGENAME eq llama-server.exe", "/NH"],
+            capture_output=True, text=True, errors="replace",
+            creationflags=paths.quiet_flags(),
+        )
+
+        if "llama-server.exe" not in (listing.stdout or ""):
+            return False
+
+        print("发现残留的翻译引擎，先清掉（它会占着显存）")
+
+        subprocess.run(
+            ["taskkill", "/F", "/IM", "llama-server.exe"],
+            capture_output=True, creationflags=paths.quiet_flags(),
+        )
+
+        import time
+
+        time.sleep(1)
+        return True
+
+    except Exception:
+        return False
+
+
+def _report_offload():
+    """把 GPU 卸载层数报出来。
+
+    llama.cpp 在显存不够时不会报错，只是少卸载几层、剩下的跑 CPU。
+    这一行是判断「慢」到底是模型问题还是环境问题的唯一线索。
+    """
+
+    import re
+
+    try:
+        text = LLAMA_LOG.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return
+
+    match = re.search(r"offloaded (\d+)/(\d+) layers to GPU", text)
+
+    free = re.search(r"(\d+)\s*MiB free", text)
+
+    if match is None:
+        print("没读到 GPU 卸载信息（可能整机跑在 CPU 上）")
+        return
+
+    done, total = int(match.group(1)), int(match.group(2))
+
+    detail = f"，启动时可用显存 {free.group(1)} MiB" if free else ""
+
+    print(f"GPU 卸载：{done}/{total} 层{detail}")
+
+    if done < total:
+        print()
+        print("⚠ 显存不足，只卸载了一部分层到 GPU，翻译会明显变慢。")
+        print("  关掉占显存的程序（浏览器硬件加速、其他本地模型）后重试。")
+
+
 def _spawn_llama_server(translation_model, device_id, port):
 
     command = [
@@ -115,6 +188,11 @@ def _spawn_llama_server(translation_model, device_id, port):
 
         "-np",
         "1",
+
+        # 默认日志级别不会打出「offloaded N/M layers」这行，
+        # 而没有这行就看不出显存不够导致的少卸载。这个级别只会多几百行文本。
+        "-lv",
+        "4",
     ]
 
     # 只有真检测到设备才传 --device / -ngl。写死 Vulkan0 的话，没有 Vulkan
@@ -125,10 +203,23 @@ def _spawn_llama_server(translation_model, device_id, port):
             "-ngl", "all",
         ]
 
+    _kill_stray_servers()
+
+    global _LLAMA_LOG_HANDLE
+
+    try:
+        LLAMA_LOG.parent.mkdir(parents=True, exist_ok=True)
+        _LLAMA_LOG_HANDLE = open(LLAMA_LOG, "w", encoding="utf-8", errors="replace")
+        output = _LLAMA_LOG_HANDLE
+    except OSError:
+        output = subprocess.DEVNULL
+
     return subprocess.Popen(
         command,
         cwd=str(LLAMA_SERVER.parent),
         creationflags=paths.quiet_flags(),
+        stdout=output,
+        stderr=subprocess.STDOUT,
     )
 
 
@@ -193,6 +284,7 @@ def start_llama_server():
         try:
             wait_for_llama_server(process, llama_port)
             print(f"本地翻译引擎已就绪（{label}）")
+            _report_offload()
             return process
 
         except RuntimeError as exc:
