@@ -768,6 +768,16 @@ def fold_text(text, limit=20):
 
 MAX_CHARS_PER_SECOND = 6.0
 
+# 一组日文短于这个时长、字数却不少（说明是"高密度半句"），就把下一条吸进来。
+# 0.8 秒翻出 11 个中文字，屏幕上根本读不完——根源是切句时它自己独占了
+# 极短的碎片时间轴，不是排版问题。
+SHORT_GROUP_SECONDS = 1.2
+SHORT_GROUP_MIN_CHARS = 6
+
+# 换人说话通常有明显气口；间隔超过这个值就不合并，避免把两个角色的对白
+# 并成一句
+MERGE_GAP_SECONDS = 0.45
+
 
 def pace_cues(rows, min_gap=0.04):
     """读不过来的条目稍微延长结束时间。
@@ -997,7 +1007,59 @@ def collect_sentence(blocks, index, total):
 
         cursor += 1
 
-    return group
+    return _extend_short_group(blocks, index, group, total)
+
+
+def _extend_short_group(blocks, index, group, total):
+    """组太短但字数不少时，把下一条吸进来。
+
+    封口条件（句号、停顿）本身是对的，但按字数切出来的碎片可能只有 0.8 秒，
+    却翻出十来个字。这种"高密度半句"要并上后一条才读得完。
+
+    三条硬截断：下一条是应答词（换了个人说话）、间隔 ≥0.45 秒（有气口）、
+    或者已经到 7 条上限，都不吸。
+    """
+
+    if not group or len(group) >= 7:
+        return group
+
+    span = timeline_seconds(group[0][1])
+    tail = timeline_seconds(group[-1][1])
+
+    if not span or not tail:
+        return group
+
+    span = tail[1] - span[0]
+    chars = sum(len(item[2]) for item in group)
+
+    if span >= SHORT_GROUP_SECONDS or chars < SHORT_GROUP_MIN_CHARS:
+        return group
+
+    cursor = index + len(group)
+
+    if cursor >= total:
+        return group
+
+    number, timeline, text = blocks[cursor]
+
+    if not text or is_interjection(text):
+        return group
+
+    following = timeline_seconds(timeline)
+
+    if not following:
+        return group
+
+    if following[0] - tail[1] >= MERGE_GAP_SECONDS:
+        return group
+
+    if is_unreliable(text, following[1] - following[0]):
+        return group
+
+    # 吸进来的那条如果又长又没结束，就一起再往后看，但不超过上限
+    group.append((number, timeline, text))
+
+    return _extend_short_group(blocks, index, group, total)
 
 
 def _snap_cut(text, position, taken):

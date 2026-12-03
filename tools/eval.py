@@ -469,6 +469,25 @@ def measure(ja_cues, zh_cues, reference=""):
     result["长度比异常率"] = round(len(outliers) / max(1, len(ratios)), 3)
     result["平均长度比"] = round(sum(ratios) / max(1, len(ratios)), 2)
 
+    # ---- 读速 ----
+    # 6.5 字/秒以内算舒适区，超过 8.5 是母语者的扫读极限、必然漏看。
+    # 单看平均值或最大值会被「0.3 秒的叹词」带偏，所以用分位 + 超载率。
+    speeds = sorted(
+        len(text.replace("\n", "")) / (end - start)
+        for start, end, text in zh_cues
+        if end - start > 0.3 and text.strip()
+    )
+
+    if speeds:
+        p90 = speeds[min(len(speeds) - 1, int(len(speeds) * 0.9))]
+        result["读速P90"] = round(p90, 1)
+        result["舒适区占比"] = round(sum(1 for x in speeds if x <= 6.5) / len(speeds), 3)
+        result["超载率"] = round(sum(1 for x in speeds if x > 8.5) / len(speeds), 3)
+    else:
+        result["读速P90"] = None
+        result["舒适区占比"] = None
+        result["超载率"] = None
+
     # ---- 重复 ----
     texts = [z for _, z in pairs]
     adjacent = sum(1 for i in range(1, len(texts)) if texts[i] == texts[i - 1] and len(texts[i]) > 1)
@@ -629,6 +648,7 @@ def main():
 
     keys = [
         "识别字符保留率", "日文残留率", "数字保留率", "长度比异常率", "平均长度比",
+        "读速P90", "舒适区占比", "超载率",
         "相邻重复", "近距离重复", "日文碎片率",
         "日文条数", "中文条数", "条数差", "识别耗时", "翻译耗时",
     ]
