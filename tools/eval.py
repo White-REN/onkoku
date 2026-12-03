@@ -214,6 +214,9 @@ def transcribe(video, cache_ja):
 
 SERVER = {"process": None, "port": None}
 
+# 用 --model 指定具体权重（文件名或绝对路径），默认按体积挑最大的
+MODEL_OVERRIDE = ""
+
 
 def ensure_server(env):
     """起一个本地翻译引擎供整个评测复用，返回端口。"""
@@ -222,6 +225,7 @@ def ensure_server(env):
         # 复用已有引擎时也要把端口写回环境，否则下一个样片的 translate.py
         # 会退回配置里的默认地址，连到一个不存在的服务上
         env["ONKOKU_LLAMA_PORT"] = str(SERVER["port"])
+        os.environ["ONKOKU_LLAMA_PORT"] = str(SERVER["port"])
         return SERVER["port"]
 
     import socket
@@ -244,7 +248,12 @@ def ensure_server(env):
 
     llama = Path(env["ONKOKU_RUNTIME_DIR"]) / "llama" / "llama-server.exe"
     model_dir = Path(os.environ.get("LOCALAPPDATA", "")) / "Onkoku" / "models"
-    model = next(iter(sorted(model_dir.glob("Hy-MT3-*.gguf"), key=lambda x: x.stat().st_size)), None)
+    pattern = MODEL_OVERRIDE or "Hy-MT3-*.gguf"
+
+    if Path(pattern).is_absolute():
+        model = Path(pattern)
+    else:
+        model = next(iter(sorted(model_dir.glob(pattern), key=lambda x: x.stat().st_size)), None)
 
     if model is None:
         raise RuntimeError("找不到翻译模型")
@@ -274,6 +283,7 @@ def ensure_server(env):
                     SERVER["process"] = process
                     SERVER["port"] = port
                     env["ONKOKU_LLAMA_PORT"] = str(port)
+                    os.environ["ONKOKU_LLAMA_PORT"] = str(port)
                     return port
         except Exception:
             if process.poll() is not None:
@@ -515,7 +525,11 @@ def main():
     parser.add_argument("--skip-transcribe", action="store_true")
     parser.add_argument("--judge", action="store_true")
     parser.add_argument("--json", default=None)
+    parser.add_argument("--model", default=None, help="指定权重文件名或绝对路径")
     args = parser.parse_args()
+
+    global MODEL_OVERRIDE
+    MODEL_OVERRIDE = args.model or ""
 
     clips = args.clips or DEFAULT_CLIPS
 
