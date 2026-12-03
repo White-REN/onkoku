@@ -869,6 +869,36 @@ def _avoid_bigram(text, cut):
     return cut
 
 
+# 动画和综艺里满是「えっ？」「マジで？」这种一到四字的应答，连续几条
+# 间隔又很短。按长度规则会被并成一句去翻，对话节奏就没了，还可能把不同
+# 角色的台词混成一个人的。
+INTERJECTIONS = (
+    "えっ", "ええ", "はい", "うん", "いや", "あの", "えーと", "えっと",
+    "まじ", "うそ", "なるほど", "そう", "ちょっと", "すみません", "ごめん",
+    "おい", "ねえ", "へえ", "ほんと", "たしかに",
+)
+
+
+def _to_hiragana(text):
+    """片假名转平假名，这样「マジ」和「まじ」用同一张表就能匹配。"""
+
+    return "".join(
+        chr(ord(char) - 0x60) if "ァ" <= char <= "ヶ" else char
+        for char in text
+    )
+
+
+def is_interjection(text):
+    """一到四字的应答/感叹，单独成句。"""
+
+    stripped = _to_hiragana((text or "").strip().rstrip("。！？!?…、，"))
+
+    if not stripped or len(stripped) > 4:
+        return False
+
+    return any(word in stripped for word in INTERJECTIONS)
+
+
 def collect_sentence(blocks, index, total):
     """从 index 开始，把连续的碎片攒成一个完整句子。
 
@@ -901,6 +931,13 @@ def collect_sentence(blocks, index, total):
         duration = (end - start) if span else 3.0
 
         if is_unreliable(text, duration):
+            break
+
+        # 应答词独立成句：不和前后合并，保住对话节奏
+        if is_interjection(text):
+            if group:
+                break
+            group.append((number, timeline, text))
             break
 
         # 软上限：已经够 5 条或 60 字，且上一条不是半截话，就断

@@ -389,20 +389,33 @@ def pair_by_group(ja_cues, zh_cues):
         ))
         cursor += len(group)
 
-    if len(groups) == len(zh_cues):
-        return [(ja_text, zh_text) for (_, _, ja_text), (_, _, zh_text) in zip(groups, zh_cues)]
+    # 一句日文可能被切成好几条中文，必须把它们并起来再比，
+    # 否则量到的是「整句 vs 半句」，会误判成漏译
+    buckets = [[] for _ in groups]
 
-    pairs = []
+    for zs, ze, zt in zh_cues:
 
-    for start, end, ja_text in groups:
-        best, best_overlap = "", 0.0
-        for zs, ze, zt in zh_cues:
+        best, best_overlap = None, 0.0
+
+        for index, (start, end, _) in enumerate(groups):
             overlap = min(end, ze) - max(start, zs)
             if overlap > best_overlap:
-                best, best_overlap = zt, overlap
-        pairs.append((ja_text, best))
+                best, best_overlap = index, overlap
 
-    return pairs
+        if best is None:
+            best = 0
+            for index, (start, _, _) in enumerate(groups):
+                if start <= zs:
+                    best = index
+                else:
+                    break
+
+        buckets[best].append(zt)
+
+    return [
+        (ja_text, "".join(bucket))
+        for (_, _, ja_text), bucket in zip(groups, buckets)
+    ]
 
 
 def measure(ja_cues, zh_cues, reference=""):

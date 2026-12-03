@@ -1587,6 +1587,51 @@ def is_hallucination(text):
     )
 
 
+REPEAT_PUNCT = "。、，！？!?…‥「」『』（）()・ 　\n\t"
+
+
+def drop_repeats(subtitles, run_limit=3):
+    """连续多条完全相同的字幕只留第一条。
+
+    Whisper 在长静音、片尾曲、转场音效处会连续吐出十几条一模一样的
+    拟声词或片尾幻觉（「ご視聴ありがとうございました」之类）。这些条目的
+    时间轴不动，后面的直接丢掉。
+    """
+
+    if not subtitles:
+        return subtitles
+
+    def key_of(text):
+        return "".join(char for char in (text or "") if char not in REPEAT_PUNCT)
+
+    result = []
+    removed = 0
+    index = 0
+
+    while index < len(subtitles):
+
+        key = key_of(subtitles[index]["text"])
+        end = index + 1
+
+        while end < len(subtitles) and key_of(subtitles[end]["text"]) == key:
+            end += 1
+
+        run = end - index
+
+        if key and run >= run_limit:
+            result.append(subtitles[index])
+            removed += run - 1
+        else:
+            result.extend(subtitles[index:end])
+
+        index = end
+
+    if removed:
+        print(f"合并 {removed} 条连续重复的字幕")
+
+    return result
+
+
 def drop_hallucinations(subtitles):
     kept = []
     removed = 0
@@ -2365,6 +2410,10 @@ def main(video_name=None):
     )
 
     subtitles = drop_hallucinations(
+        subtitles
+    )
+
+    subtitles = drop_repeats(
         subtitles
     )
 
