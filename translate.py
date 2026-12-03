@@ -194,6 +194,96 @@ def build_prompt(text, history=None, ahead=None):
     return "\n".join(lines)
 
 
+MARK_LINE = re.compile(r"^\s*\[(\d+)\]\s*(.*)$", re.M)
+
+
+def build_marked_prompt(fragments, history=None, ahead=None):
+    """让模型按段输出，自己决定怎么切。
+
+    一句话被切成 N 段日文，机械切回中文必然错位（中文语序和日文不同）。
+    改由模型边翻边分派：给 N 段日文，要求输出 N 行带 [k] 标记的中文。
+    模型懂语义，切点自然落在该落的地方。
+    """
+
+    lines = []
+
+    if history:
+        lines.append("【上文】")
+
+        for ja, zh in history:
+            lines.append(f"日语：{ja}")
+            lines.append(f"译文：{zh or '（未译）'}")
+
+        lines.append("")
+
+    if ahead:
+        lines.append("【下文，仅供理解，不要翻译】")
+
+        for ja in ahead:
+            lines.append(f"日语：{ja}")
+
+        lines.append("")
+
+    lines.append(
+        f"【待翻译，共 {len(fragments)} 段】"
+        "下面是同一句话被时间轴切开的片段，按顺序逐段翻译。"
+    )
+
+    for index, fragment in enumerate(fragments, 1):
+        lines.append(f"[{index}] {fragment}")
+
+    lines.append("")
+    lines.append(
+        "输出要求：每行以 [序号] 开头，段数与原文相同，顺序不变。"
+        "不要合并相邻段，也不要一段拆成两行；某段只是半句就译成半句。"
+        "只输出这些行，不要多写任何解释。"
+    )
+    lines.append("译文：")
+
+    return "\n".join(lines)
+
+
+def parse_marked(raw, count):
+    """从模型输出里取出 N 段译文，对不上就返回 None。"""
+
+    for text in (raw, clean_translation(raw)):
+
+        found = {}
+
+        for match in MARK_LINE.finditer(text or ""):
+            index = int(match.group(1))
+            if 1 <= index <= count and index not in found:
+                found[index] = match.group(2).strip()
+
+        if len(found) == count and all(found.get(k) for k in range(1, count + 1)):
+            return [found[k] for k in range(1, count + 1)]
+
+    return None
+
+
+def translate_marked(fragments, history, ahead, attempts=2):
+    """按段翻译，失败返回 None 交给调用方回退。"""
+
+    for attempt in range(attempts):
+
+        prompt = build_marked_prompt(fragments, history, ahead)
+
+        try:
+            raw = complete(prompt)
+        except Exception:
+            continue
+
+        pieces = parse_marked(raw, len(fragments))
+
+        if pieces:
+            return pieces
+
+        if attempt + 1 < attempts:
+            print("    分段标记对不上，重试一次")
+
+    return None
+
+
 def clean_translation(raw):
     """把模型的多余输出切掉。
 
@@ -1247,6 +1337,9 @@ def translate_srt(input_file):
                     f"整句 {len(batch)} 段：{sentence}"
                 )
 
+                # 试过让模型按段输出（[1][2] 标记、或换行对应），实测 7B 不守
+                # 行数约束：5 段只给 4 行、3 段只给 2 行，只能回退到整句翻译
+                # 再切回，反而慢 3 倍。这条路走不通，保留原因备查。
                 whole = translate_text(sentence, list(history), upcoming)
 
                 durations = []
