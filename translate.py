@@ -856,6 +856,49 @@ def _snap_cut(text, position, taken):
     return position
 
 
+SENTENCE_END_JA = "。！？!?…」』）"
+SENTENCE_END_ZH = "。！？!?…"
+
+
+def normalize_punctuation(zh_text, ja_text):
+    """按日文原文修饰中文标点。
+
+    日文一句话被切成好几条字幕，如果每条中文都收句号，读起来就是一句一句
+    断开的（实测 527 条里有 90 条是「日文半句、中文收句号」）。所以：
+    - 日文这条没说完 → 去掉中文的句号，留着逗号顿号
+    - 日文说完了 → 保留句号
+    顺手把日式标点换成中文的。
+    """
+
+    text = (zh_text or "").strip()
+
+    if not text:
+        return text
+
+    # 日式符号
+    text = text.replace("「", "“").replace("」", "”")
+    text = text.replace("・", "·").replace("〜", "～")
+
+    # 重复标点收成一个
+    for doubled in ("。。", "，，", "、。", "，。", "。，", "！！", "？？"):
+        while doubled in text:
+            text = text.replace(doubled, doubled[0] if doubled[0] in "。，！？" else "。")
+
+    ja_line = (ja_text or "").strip()
+
+    # 日文没说完，中文也不该收句号
+    if ja_line and ja_line[-1] not in SENTENCE_END_JA:
+
+        while text and text[-1] in "。！？":
+            text = text[:-1].rstrip()
+
+        # 收尾如果是逗号顿号，也去掉——半句不该以停顿符结尾
+        while text and text[-1] in "，、；：":
+            text = text[:-1].rstrip()
+
+    return text
+
+
 def split_clauses(text):
     """按中文标点切成小句，标点跟着前一句。"""
 
@@ -877,11 +920,28 @@ def split_clauses(text):
     return [c for c in clauses if c]
 
 
-def split_translation(text, durations):
-    """把整句译文按各条原字幕分配。
+def _candidate_cuts(text):
+    """中文里所有"切了不难受"的位置：标点之后 + 双字词之外。"""
 
-    优先按中文的分句 1:1 分配——日文的碎片边界和中文小句边界大致重合，
-    比单纯按时间比例切更贴合语音。分句数和条数对不上时先合并再拆。
+    cuts = set()
+
+    for index in range(1, len(text)):
+        if text[index - 1] in SPLIT_PUNCT:
+            cuts.add(index)
+
+    return sorted(cuts)
+
+
+def split_translation(text, durations):
+    """把整句译文切回各条原字幕的时间轴。
+
+    关键是**按时间**切，不是按分句数切。原先优先「分句 1:1」，但中文分句
+    边界和日文碎片边界并不重合，实测会出现整条错位：
+        日「よく見られるというこの光景。」← 中「很多人往同一个方向走」
+    听的和看的差一条。
+
+    现在按各条的时长比例算出理想切点，再在附近挑一个标点位置落脚，
+    用动态规划选整体偏差最小的组合。
     """
 
     text = (text or "").strip()
@@ -892,43 +952,81 @@ def split_translation(text, durations):
     if len(durations) == 1:
         return [text]
 
-    clauses = split_clauses(text)
-    target = len(durations)
+    target_count = len(durations)
+    total_duration = sum(durations) or target_count
 
-    # 小句太少：把最长的一句再拆开
-    while 0 < len(clauses) < target:
+    # 每条的理想切点（按字数比例）
+    ideal = []
+    accumulated = 0.0
 
-        longest = max(range(len(clauses)), key=lambda i: len(clauses[i]))
+    for duration in durations[:-1]:
+        accumulated += duration
+        ideal.append(len(text) * accumulated / total_duration)
 
-        if len(clauses[longest]) < 6:
-            break
+    candidates = _candidate_cuts(text)
 
-        piece = clauses[longest]
-        cut = _avoid_bigram(piece, _snap_cut(piece, len(piece) // 2, set()))
+    # 候选不够就按理想位置补几个（不贴边）
+    if len(candidates) < target_count - 1:
 
-        # 切口贴边会切出单字（「然后，要」那样），至少留两个字
-        if cut < 2 or cut > len(piece) - 2:
-            break
+        for position in ideal:
+            cut = _snap_cut(text, int(round(position)), set(candidates))
+            if 1 <= cut <= len(text) - 1:
+                candidates.append(cut)
 
-        clauses[longest:longest + 1] = [piece[:cut].strip(), piece[cut:].strip()]
+        candidates = sorted(set(candidates))
 
-    # 小句太多：合并最短的相邻两句，直到数量对上
-    while len(clauses) > target:
-
-        best = min(
-            range(len(clauses) - 1),
-            key=lambda i: len(clauses[i]) + len(clauses[i + 1]),
-        )
-
-        clauses[best:best + 2] = [clauses[best] + clauses[best + 1]]
-
-    if len(clauses) != target:
+    if len(candidates) < target_count - 1:
         return _split_by_duration(text, durations)
 
-    if any(not clause for clause in clauses):
-        return None
+    # 动态规划：从候选里挑 target_count-1 个，让总偏差最小
+    count = target_count - 1
+    size = len(candidates)
+    infinity = float("inf")
 
-    return _rebalance(clauses)
+    cost = [[infinity] * size for _ in range(count)]
+    back = [[-1] * size for _ in range(count)]
+
+    for j in range(size):
+        cost[0][j] = (candidates[j] - ideal[0]) ** 2
+
+    for i in range(1, count):
+        for j in range(size):
+            best, best_k = infinity, -1
+            for k in range(j):
+                if cost[i - 1][k] == infinity:
+                    continue
+                # 两条之间至少留两个字
+                if candidates[j] - candidates[k] < 2:
+                    continue
+                value = cost[i - 1][k] + (candidates[j] - ideal[i]) ** 2
+                if value < best:
+                    best, best_k = value, k
+            cost[i][j] = best
+            back[i][j] = best_k
+
+    last = min(range(size), key=lambda j: cost[count - 1][j])
+
+    if cost[count - 1][last] == infinity:
+        return _split_by_duration(text, durations)
+
+    chosen = [last]
+
+    for i in range(count - 1, 0, -1):
+        chosen.append(back[i][chosen[-1]])
+
+    cut_points = [candidates[j] for j in reversed(chosen)]
+
+    pieces = []
+    previous = 0
+
+    for cut in cut_points + [len(text)]:
+        pieces.append(text[previous:cut].strip())
+        previous = cut
+
+    if any(not piece for piece in pieces):
+        return _split_by_duration(text, durations)
+
+    return _rebalance(pieces)
 
 
 def _split_by_duration(text, durations):
@@ -1169,7 +1267,9 @@ def translate_srt(input_file):
 
             for offset, (item_number, item_timeline, item_text) in enumerate(batch):
 
-                translated = translated_list[offset]
+                translated = normalize_punctuation(
+                    translated_list[offset], item_text
+                )
 
                 print(f"    → {translated}")
 
