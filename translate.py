@@ -30,6 +30,14 @@ def load_config():
 # 编成一句通顺的中文，用户根本看不出是假的。留个标记，最后统一剔除。
 UNRELIABLE_MARK = "__skip__"
 
+# 整句并成一条字幕时，组内其余各条写这个占位符：条数保持 1:1，断点续传
+# 的进度判断就不用改；收尾时再统一过滤掉。
+MERGED_MARK = "__merged__"
+
+# 整句字幕的门槛：超过任一条就拆成两条
+MERGE_MAX_CHARS = 30
+MERGE_MAX_SECONDS = 7.0
+
 UNRELIABLE_FRAGMENTS = (
     "ご視", "ご聴", "視聴ありがとう", "チャンネル登録",
 )
@@ -749,7 +757,7 @@ def finalize_srt(output_file, limit=SPLIT_LIMIT):
     dropped = 0
 
     for number, timeline, body in blocks:
-        if body.strip() == UNRELIABLE_MARK:
+        if body.strip() in (UNRELIABLE_MARK, MERGED_MARK):
             dropped += 1
             continue
         kept.append([number, timeline, body])
@@ -1020,6 +1028,76 @@ def _candidate_cuts(text):
             cuts.add(index)
 
     return sorted(cuts)
+
+
+def merge_group_rows(batch, translated_list, sentence):
+    """把一组的译文并成一条字幕，其余条用占位符占位。
+
+    切回原时间轴必然错位——日文是 SOV，中文是 SVO，语序倒置，
+    无论怎么切，听到的和看到的都对不上。所以短句干脆不切：
+    整句挂在本组的时间跨度上，观众听到哪就看到哪。
+
+    超长的（>30 字或 >7 秒）才拆两条，按字数比例分时间。
+    """
+
+    if len(batch) < 2:
+        return None
+
+    merged = normalize_punctuation("".join(translated_list), sentence)
+
+    if not merged:
+        return None
+
+    start = timeline_seconds(batch[0][1])[0]
+    end = timeline_seconds(batch[-1][1])[1]
+    span = max(0.2, end - start)
+
+    if len(merged) <= MERGE_MAX_CHARS or span <= MERGE_MAX_SECONDS:
+
+        rows = [(batch[0][0], format_timeline(start, end), merged)]
+        rows += [(number, timeline, MERGED_MARK) for number, timeline, _ in batch[1:]]
+
+        return rows
+
+    cut = _pick_two_way_cut(merged)
+
+    first, second = merged[:cut].strip(), merged[cut:].strip()
+
+    if not first or not second or len(batch) < 2:
+        rows = [(batch[0][0], format_timeline(start, end), merged)]
+        rows += [(number, timeline, MERGED_MARK) for number, timeline, _ in batch[1:]]
+        return rows
+
+    middle = start + span * len(first) / max(1, len(merged))
+
+    rows = [
+        (batch[0][0], format_timeline(start, middle), first),
+        (batch[1][0], format_timeline(middle, end), second),
+    ]
+    rows += [(number, timeline, MERGED_MARK) for number, timeline, _ in batch[2:]]
+
+    return rows
+
+
+def _pick_two_way_cut(text):
+    """超长句切成两段时，挑一个离中间最近、又不把词切开的标点位置。"""
+
+    middle = len(text) // 2
+    best, best_score = middle, None
+
+    for index in range(1, len(text)):
+        if text[index - 1] not in SPLIT_PUNCT:
+            continue
+
+        score = abs(index - middle)
+
+        if best_score is None or score < best_score:
+            best, best_score = index, score
+
+    if best_score is None or best_score > len(text) // 4:
+        return _avoid_bigram(text, _snap_cut(text, middle, set()))
+
+    return best
 
 
 def split_translation(text, durations):
@@ -1322,6 +1400,8 @@ def translate_srt(input_file):
                 if blocks[step][2]:
                     upcoming.append(blocks[step][2])
 
+            sentence = "".join(item[2] for item in batch)
+
             if len(batch) == 1:
                 print(f"[{index + 1}/{total}] {batch[0][2]}")
 
@@ -1330,7 +1410,6 @@ def translate_srt(input_file):
                 ]
 
             else:
-                sentence = "".join(item[2] for item in batch)
 
                 print(
                     f"[{index + 1}/{total}] "
@@ -1358,25 +1437,31 @@ def translate_srt(input_file):
                         for item in batch
                     ]
 
-            for offset, (item_number, item_timeline, item_text) in enumerate(batch):
+            rows = merge_group_rows(batch, translated_list, sentence)
 
-                translated = normalize_punctuation(
-                    translated_list[offset], item_text
-                )
+            if rows is None:
+                rows = [
+                    (number, timeline, normalize_punctuation(translated_list[offset], text))
+                    for offset, (number, timeline, text) in enumerate(batch)
+                ]
 
-                print(f"    → {translated}")
+            for offset, (number, timeline, text) in enumerate(rows):
+
+                if text != MERGED_MARK:
+                    print(f"    → {text}")
 
                 print(
                     f"[TRANSLATE_PROGRESS] {index + offset + 1}/{total}",
                     flush=True
                 )
 
-                handle.write(
-                    f"{item_number}\n{item_timeline}\n{translated}\n\n"
-                )
+                handle.write(f"{number}\n{timeline}\n{text}\n\n")
                 handle.flush()
 
-                history.append((item_text, translated))
+            # 下一句的「上文」用整句原文 + 并起来的中文
+            history.append(
+                (sentence, " ".join(text for _, _, text in rows if text != MERGED_MARK))
+            )
 
             index = cursor
 
