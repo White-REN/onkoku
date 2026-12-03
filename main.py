@@ -93,8 +93,51 @@ def find_free_port():
 
 LLAMA_LOG = paths.TEMP_ROOT / "llama-server.log"
 
+# 翻译用的上下文长度。显存紧张时会自动降到 2048
+LLAMA_CTX = 4096
+
+# 权重之外的开销：KV cache 512 + 计算缓冲 120 + host 36，实测约 670 MiB
+CTX_OVERHEAD_4096 = 670
+CTX_OVERHEAD_2048 = 670 - 256
+
 # Popen 的 stdout 句柄要一直开着，否则子进程写到一半会失败
 _LLAMA_LOG_HANDLE = None
+
+
+def plan_context(free_mib, model_mib):
+    """决定这次用多大的上下文，并返回需要提醒用户的话。
+
+    显存不够时 llama.cpp 不会失败，只会少卸载几层跑 CPU——速度掉到 CPU 水平
+    而且只在日志里留一行。所以启动前先算一遍：不够就先缩上下文，再不够就明说。
+    """
+
+    notes = []
+
+    if free_mib is None:
+        return LLAMA_CTX, notes
+
+    need = model_mib + CTX_OVERHEAD_4096
+
+    if free_mib >= need:
+        return 4096, notes
+
+    need_2k = model_mib + CTX_OVERHEAD_2048
+
+    notes.append(
+        f"可用显存 {free_mib} MiB，4096 上下文需要约 {need:.0f} MiB"
+    )
+
+    if free_mib >= need_2k:
+        notes.append("先把上下文降到 2048（省 256 MiB）再启动")
+        return 2048, notes
+
+    notes.append(
+        f"降到 2048 也需要约 {need_2k:.0f} MiB，仍然不够"
+    )
+    notes.append("本次很可能有一部分层跑在 CPU 上，翻译会明显变慢")
+    notes.append("建议关掉占显存的程序（浏览器硬件加速、其他本地模型）后重试")
+
+    return 2048, notes
 
 
 def _kill_stray_servers():
@@ -184,7 +227,7 @@ def _spawn_llama_server(translation_model, device_id, port):
         "on",
 
         "-c",
-        "4096",
+        str(LLAMA_CTX),
 
         "-np",
         "1",
@@ -255,6 +298,16 @@ def start_llama_server():
             f"推理设备：{device['name']}"
             f"（{device['total_gb']}GB 显存，{device['id']}）"
         )
+
+        model_mib = translation_model.stat().st_size / (1024 * 1024)
+
+        global LLAMA_CTX
+
+        LLAMA_CTX, notes = plan_context(device.get("free_mib"), model_mib)
+
+        for note in notes:
+            print(note)
+
         attempts.append((device["id"], device["name"]))
     else:
         print("没有检测到可用的 GPU，使用 CPU 推理")
