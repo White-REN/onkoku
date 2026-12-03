@@ -73,55 +73,101 @@ def format_timestamp(seconds):
     return f"{hours:02d}:{minutes:02d}:{secs:02d},{millis:03d}"
 
 
-def merge_cues(ja_cues, zh_cues):
-    """按时间轴把中文挂到日文块上。
+def _width(text):
+    """按显示宽度算长度：全角算 1，半角算 0.5。"""
 
-    中文条目比日文多（长句被切开）时，第一块带日文，其余只显示中文；
-    中文条目比日文少（识别不可靠被剔除）时，对应日文块只有日文。
+    total = 0.0
+
+    for char in text:
+        total += 0.5 if ord(char) < 0x2E80 else 1.0
+
+    return total
+
+
+def join_ja(pieces, limit=30):
+    """把碎片日文拼成最多两行，优先在碎片边界折行。
+
+    日文一句话被切成 5~9 段，并起来常超过 30 个全角字符，1080p 下会顶到
+    屏幕边缘甚至被播放器自动折行。在碎片边界插换行，比让播放器乱折好看。
     """
 
+    if not pieces:
+        return ""
+
+    lines = []
+    current = ""
+
+    for piece in pieces:
+
+        if current and _width(current) + _width(piece) > limit and len(lines) < 1:
+            lines.append(current)
+            current = piece
+        else:
+            current += piece
+
+    if current:
+        lines.append(current)
+
+    if len(lines) > 2:
+        lines = [lines[0], "".join(lines[1:])]
+
+    return "\n".join(lines)
+
+
+def merge_cues(ja_cues, zh_cues):
+    """以中文时间轴为准，把日文聚到每条中文上。
+
+    中文现在是整句级（一句话一条），日文还是 ASR 碎片。所以反过来遍历：
+    每个日文块归给「和它时间重叠最多」的那条中文，同一条中文的日文碎片
+    合并成一句。合并后每条中文都能配上它的完整日文，双语轨不会闪。
+
+    用最大重叠而不是「起点落在谁的范围里」：Whisper 的碎片时间戳和分组
+    边界常差 0.05 秒，按起点硬匹配会把日文挂到错的中文上。
+    """
+
+    if not zh_cues:
+        return [(start, end, text) for start, end, text in ja_cues]
+
+    if len(zh_cues) == len(ja_cues):
+        return [
+            (zs, ze, f"{zt}\n{join_ja([jt])}" if jt.strip() else zt)
+            for (zs, ze, zt), (_, _, jt) in zip(zh_cues, ja_cues)
+        ]
+
+    buckets = [[] for _ in zh_cues]
+
+    for start, end, text in ja_cues:
+
+        best, best_overlap = None, 0.0
+
+        for index, (zs, ze, _) in enumerate(zh_cues):
+            overlap = min(end, ze) - max(start, zs)
+
+            if overlap > best_overlap:
+                best, best_overlap = index, overlap
+
+        if best is None:
+            # 和谁都不重叠（落在中文之间的空隙里）：归给前面最近的一条
+            best = 0
+
+            for index, (zs, _, _) in enumerate(zh_cues):
+                if zs <= start:
+                    best = index
+                else:
+                    break
+
+        buckets[best].append(text)
+
     merged = []
-    zh_index = 0
-    total = len(zh_cues)
 
-    for position, (start, end, ja_text) in enumerate(ja_cues):
+    for (zs, ze, ztext), pieces in zip(zh_cues, buckets):
 
-        next_start = ja_cues[position + 1][0] if position + 1 < len(ja_cues) else float("inf")
-        pieces = []
+        ja_text = "".join(pieces).strip()
 
-        # 收集落在这一块时间范围内的中文（含起点相同、或落在块内）
-        while zh_index < total:
-
-            zh_start, zh_end, zh_text = zh_cues[zh_index]
-
-            if zh_start < start - 0.05:
-                zh_index += 1
-                continue
-
-            if zh_start >= next_start - 0.05:
-                break
-
-            pieces.append((zh_start, zh_end, zh_text))
-            zh_index += 1
-
-        if not pieces:
-            merged.append((start, end, ja_text))
-            continue
-
-        for offset, (zh_start, zh_end, zh_text) in enumerate(pieces):
-
-            # 每条都用自己的时间轴。切开的几条如果都套日文块的整段时间，
-            # 会互相重叠，播放器里就是几行来回闪
-            if offset == 0:
-                merged.append((zh_start, zh_end, f"{zh_text}\n{ja_text}"))
-            else:
-                merged.append((zh_start, zh_end, zh_text))
-
-    # 日文轨里剩下的条目（理论上不会有，兜底）
-    while zh_index < total:
-        zh_start, zh_end, zh_text = zh_cues[zh_index]
-        merged.append((zh_start, zh_end, zh_text))
-        zh_index += 1
+        if ja_text:
+            merged.append((zs, ze, f"{ztext}\n{join_ja(pieces)}"))
+        else:
+            merged.append((zs, ze, ztext))
 
     return merged
 

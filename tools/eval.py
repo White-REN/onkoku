@@ -360,6 +360,51 @@ def chinese_forms(value):
     return []
 
 
+def pair_by_group(ja_cues, zh_cues):
+    """把日文碎片合成句子组，再和中文配对。
+
+    中文现在是整句级（一句话一条），条数和日文碎片对不上，
+    直接按 index 配对会错位——量出来的指标全是假的。
+    """
+
+    import translate as tr
+
+    blocks = [
+        (index + 1, tr.format_timeline(start, end), text)
+        for index, (start, end, text) in enumerate(ja_cues)
+    ]
+
+    groups = []
+    cursor = 0
+
+    while cursor < len(blocks):
+        group = tr.collect_sentence(blocks, cursor, len(blocks))
+        if not group:
+            cursor += 1
+            continue
+        groups.append((
+            tr.timeline_seconds(group[0][1])[0],
+            tr.timeline_seconds(group[-1][1])[1],
+            "".join(item[2] for item in group),
+        ))
+        cursor += len(group)
+
+    if len(groups) == len(zh_cues):
+        return [(ja_text, zh_text) for (_, _, ja_text), (_, _, zh_text) in zip(groups, zh_cues)]
+
+    pairs = []
+
+    for start, end, ja_text in groups:
+        best, best_overlap = "", 0.0
+        for zs, ze, zt in zh_cues:
+            overlap = min(end, ze) - max(start, zs)
+            if overlap > best_overlap:
+                best, best_overlap = zt, overlap
+        pairs.append((ja_text, best))
+
+    return pairs
+
+
 def measure(ja_cues, zh_cues, reference=""):
     """算出一组指标。"""
 
@@ -367,6 +412,9 @@ def measure(ja_cues, zh_cues, reference=""):
     zh_text = strip_symbols("".join(t for _, _, t in zh_cues))
 
     result = {}
+
+    # 中文是整句级、日文是碎片，必须按句子组配对，按 index 配会错位
+    pairs = pair_by_group(ja_cues, zh_cues)
 
     # ---- 字数是否丢失：和 whisper 全片原文比，不是和中文比 ----
     if reference:
@@ -385,7 +433,7 @@ def measure(ja_cues, zh_cues, reference=""):
     # ---- 数字保留 ----
     # 日文「2回目」译成「第二次」是正确译法，不能算漏译，
     # 所以阿拉伯数字和中文数字都接受
-    wanted = set(NUMBER.findall("".join(t for _, _, t in ja_cues)))
+    wanted = set(NUMBER.findall("".join(j for j, _ in pairs)))
     zh_all = "".join(t for _, _, t in zh_cues)
 
     def number_kept(value):
@@ -398,16 +446,18 @@ def measure(ja_cues, zh_cues, reference=""):
 
     # ---- 长度比异常 ----
     ratios = []
-    for (_, _, j), (_, _, z) in zip(ja_cues, zh_cues):
+    for j, z in pairs:
         if len(strip_symbols(j)) >= 4:
             ratios.append(len(strip_symbols(z)) / max(1, len(strip_symbols(j))))
 
-    outliers = [r for r in ratios if r < 0.35 or r > 1.8]
+    # 日译中的字数比基线在 0.5 附近（中文更紧凑），实测 5% 分位 0.11、
+    # 95% 分位 0.93。所以低于 0.3 视为漏译、高于 1.3 视为加戏。
+    outliers = [r for r in ratios if r < 0.3 or r > 1.3]
     result["长度比异常率"] = round(len(outliers) / max(1, len(ratios)), 3)
     result["平均长度比"] = round(sum(ratios) / max(1, len(ratios)), 2)
 
     # ---- 重复 ----
-    texts = [t for _, _, t in zh_cues]
+    texts = [z for _, z in pairs]
     adjacent = sum(1 for i in range(1, len(texts)) if texts[i] == texts[i - 1] and len(texts[i]) > 1)
     near = 0
     for i in range(len(texts)):
@@ -436,16 +486,17 @@ def judge(ja_cues, zh_cues, sample=20):
     if len(ja_cues) < sample:
         sample = len(ja_cues)
 
-    step = max(1, len(ja_cues) // sample)
-    picks = [i for i in range(0, len(ja_cues), step)][:sample]
+    pairs = pair_by_group(ja_cues, zh_cues)
+
+    step = max(1, len(pairs) // sample)
+    picks = [i for i in range(0, len(pairs), step)][:sample]
 
     scores = []
     detail = []
 
     for index in picks:
 
-        ja = ja_cues[index][2]
-        zh = zh_cues[index][2] if index < len(zh_cues) else ""
+        ja, zh = pairs[index]
 
         if not ja or not zh:
             continue

@@ -740,6 +740,32 @@ def split_text(text, limit=SPLIT_LIMIT):
     return result
 
 
+def fold_text(text, limit=20):
+    """把过长的中文在标点处折成两行显示。
+
+    不再拆成两条字幕：条数和时间轴要 100% 保持一致，否则双语轨和评测都会错位。
+    折行只影响显示，不影响任何对齐。
+    """
+
+    if len(text) <= limit or "\n" in text:
+        return text
+
+    middle = len(text) // 2
+    best, best_score = None, None
+
+    for index, char in enumerate(text[:-1]):
+        if char not in SPLIT_PUNCT:
+            continue
+        score = abs(index + 1 - middle)
+        if best_score is None or score < best_score:
+            best, best_score = index + 1, score
+
+    if best is None or best_score is None or best_score > len(text) // 3:
+        return text
+
+    return text[:best] + "\n" + text[best:]
+
+
 def finalize_srt(output_file, limit=SPLIT_LIMIT):
     """翻译收尾：去掉跳过的行，把过长的中文切成两条或多条。
 
@@ -769,42 +795,16 @@ def finalize_srt(output_file, limit=SPLIT_LIMIT):
 
         text = body.strip()
 
-        if len(text) <= limit or not text:
+        if not text:
             result.append([number, timeline, body])
             continue
 
-        span = timeline_seconds(timeline)
+        folded = fold_text(text)
 
-        if not span:
-            result.append([number, timeline, body])
-            continue
+        if folded != text:
+            split_count += 1
 
-        pieces = split_text(text, limit)
-
-        if len(pieces) < 2:
-            result.append([number, timeline, body])
-            continue
-
-        start, end = span
-        total_chars = sum(len(piece) for piece in pieces)
-        cursor = start
-
-        for index, piece in enumerate(pieces):
-            share = (end - start) * (len(piece) / total_chars)
-
-            if index == len(pieces) - 1:
-                piece_end = end
-            else:
-                piece_end = cursor + share
-
-            result.append([
-                number,
-                format_timeline(cursor, piece_end),
-                piece,
-            ])
-            cursor = piece_end
-
-        split_count += 1
+        result.append([number, timeline, folded])
 
     # 先写同目录的 .tmp 再 os.replace：这个函数是全量覆盖整份字幕，
     # 如果正好在上面的切分阶段断电，直接覆写会把已经翻好的一整片清空
@@ -1030,14 +1030,63 @@ def _candidate_cuts(text):
     return sorted(cuts)
 
 
+def split_at_punct(text, count):
+    """按标点把一段中文切成 count 段，尽量每段字数接近。
+
+    切口只落在标点上；实在找不到标点就退到双字词之外的位置。
+    """
+
+    text = (text or "").strip()
+
+    if count <= 1 or len(text) <= count:
+        return [text]
+
+    ideal = [len(text) * (index + 1) / count for index in range(count - 1)]
+
+    cuts = []
+
+    for position in ideal:
+
+        best, best_score = None, None
+
+        for index, char in enumerate(text[:-1]):
+            if char not in SPLIT_PUNCT:
+                continue
+            candidate = index + 1
+            if cuts and candidate <= cuts[-1] + 1:
+                continue
+            score = abs(candidate - position)
+            if best_score is None or score < best_score:
+                best, best_score = candidate, score
+
+        if best is None or best_score is None or best_score > len(text) // (count + 2):
+            best = _avoid_bigram(text, _snap_cut(text, int(position), set(cuts)))
+
+        if best <= (cuts[-1] if cuts else 0) + 1 or best >= len(text):
+            continue
+
+        cuts.append(best)
+
+    pieces = []
+    previous = 0
+
+    for cut in cuts + [len(text)]:
+        piece = text[previous:cut].strip()
+        if piece:
+            pieces.append(piece)
+        previous = cut
+
+    return pieces if len(pieces) == count else _rebalance(pieces)
+
+
 def merge_group_rows(batch, translated_list, sentence):
-    """把一组的译文并成一条字幕，其余条用占位符占位。
+    """把一组的译文并成尽量少的字幕，其余条用占位符占位。
 
-    切回原时间轴必然错位——日文是 SOV，中文是 SVO，语序倒置，
-    无论怎么切，听到的和看到的都对不上。所以短句干脆不切：
-    整句挂在本组的时间跨度上，观众听到哪就看到哪。
+    切回原时间轴必然错位——日文是 SOV，中文是 SVO，语序倒置。所以整句挂在
+    本组的时间跨度上，观众听到哪就看到哪。
 
-    超长的（>30 字或 >7 秒）才拆两条，按字数比例分时间。
+    什么时候要切：一句话说完要超过 7 秒，屏幕上挂太久。这时按目标时长决定
+    切几条（14 秒就切 3 条，不是硬切两半），每条的字数按比例分配时间。
     """
 
     if len(batch) < 2:
@@ -1052,29 +1101,34 @@ def merge_group_rows(batch, translated_list, sentence):
     end = timeline_seconds(batch[-1][1])[1]
     span = max(0.2, end - start)
 
-    if len(merged) <= MERGE_MAX_CHARS or span <= MERGE_MAX_SECONDS:
+    # 按 7 秒一段估需要的条数，再受组内条数限制
+    wanted = 1 if span <= MERGE_MAX_SECONDS else int(span // MERGE_MAX_SECONDS) + 1
+    count = max(1, min(len(batch), wanted))
 
-        rows = [(batch[0][0], format_timeline(start, end), merged)]
-        rows += [(number, timeline, MERGED_MARK) for number, timeline, _ in batch[1:]]
+    if len(merged) > MERGE_MAX_CHARS:
+        count = max(count, min(len(batch), (len(merged) + MERGE_MAX_CHARS - 1) // MERGE_MAX_CHARS))
 
-        return rows
+    pieces = split_at_punct(merged, count) if count > 1 else [merged]
 
-    cut = _pick_two_way_cut(merged)
+    if not pieces or len(pieces) != count:
+        pieces = [merged]
+        count = 1
 
-    first, second = merged[:cut].strip(), merged[cut:].strip()
+    rows = []
+    total_chars = sum(len(piece) for piece in pieces) or 1
+    cursor = start
 
-    if not first or not second or len(batch) < 2:
-        rows = [(batch[0][0], format_timeline(start, end), merged)]
-        rows += [(number, timeline, MERGED_MARK) for number, timeline, _ in batch[1:]]
-        return rows
+    for index, piece in enumerate(pieces):
 
-    middle = start + span * len(first) / max(1, len(merged))
+        if index == len(pieces) - 1:
+            piece_end = end
+        else:
+            piece_end = cursor + span * len(piece) / total_chars
 
-    rows = [
-        (batch[0][0], format_timeline(start, middle), first),
-        (batch[1][0], format_timeline(middle, end), second),
-    ]
-    rows += [(number, timeline, MERGED_MARK) for number, timeline, _ in batch[2:]]
+        rows.append((batch[index][0], format_timeline(cursor, piece_end), piece))
+        cursor = piece_end
+
+    rows += [(number, timeline, MERGED_MARK) for number, timeline, _ in batch[len(pieces):]]
 
     return rows
 
@@ -1471,7 +1525,7 @@ def translate_srt(input_file):
         print(f"剔除 {dropped} 条识别不可靠的译文")
 
     if split_count:
-        print(f"切开 {split_count} 条过长的字幕")
+        print(f"{split_count} 条过长字幕折成两行显示")
 
     print()
     print("=" * 50)
