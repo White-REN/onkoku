@@ -2039,6 +2039,16 @@ class Onkoku(tk.Tk):
         if hasattr(self, "_thaw_page"):
             self._thaw_page()
 
+        rail = getattr(self, "_scroll_rail", None)
+
+        if rail is not None:
+            if page == "settings":
+                rail.place(relx=1.0, rely=0.0, relheight=1.0, anchor="ne", width=12)
+                # Canvas 把 lift 覆盖成了 tag_raise，得绕到底层命令
+                rail.tk.call("raise", rail._w)
+            else:
+                rail.place_forget()
+
         host = self._pages.get(page)
 
         if host is None:
@@ -2169,8 +2179,13 @@ class Onkoku(tk.Tk):
         canvas = tk.Canvas(wrap, bg=BG, highlightthickness=0, bd=0)
         canvas.pack(fill="both", expand=True)
 
-        rail = tk.Canvas(wrap, bg=BG, width=12, highlightthickness=0, bd=0)
+        # 挂在 self.main 而不是 wrap 里：拖动窗口时页面容器会被冻结成固定像素，
+        # 滚动条要是跟着它，就会停在旧位置、和窗口右边框脱节。挂在 main 上才能
+        # 一直贴着窗口边缘，像原生滚动条那样。
+        rail = tk.Canvas(self.main, bg=BG, width=12, highlightthickness=0, bd=0)
         rail.place(relx=1.0, rely=0.0, relheight=1.0, anchor="ne", width=12)
+
+        self._scroll_rail = rail
 
         thumb = rail.create_line(0, 0, 0, 0, width=3, fill="#3a3a3a", capstyle="round")
 
@@ -2251,14 +2266,16 @@ class Onkoku(tk.Tk):
 
             cancel_job("fade_job")
 
-            height = max(36, int(view * view / total))
+            # 拇指画在 rail 上，就用 rail 的高度算，拖动时两者高度不一致也不会错位
+            rail_h = max(1, rail.winfo_height())
+            height = max(36, int(rail_h * view / total))
 
             # yview()[0] 是「偏移量 / 内容总高」的比例，不能直接当像素用。
             # 先还原成像素偏移，再按可移动轨道（total - view）映射到轨道高度，
             # 否则滑块滚两下就贴到底了。
             offset = canvas.yview()[0] * total
             room = max(1, total - view)
-            top = int(offset / room * max(0, view - height))
+            top = int(offset / room * max(0, rail_h - height))
 
             pad = state["thumb_w"] / 2 + 2
             x = 8 if state["thumb_w"] == 3 else 7

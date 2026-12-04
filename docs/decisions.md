@@ -793,3 +793,19 @@ Gemini 认可「冻结」思路，并确认原理：页面用 place(relwidth=1) 
 
 实测：进度 0→42%、文字与百分比同步、日志镜像 True、拖动中 991 不动、
 解冻后 911 = main 宽且 relwidth 回到 1。
+
+## 2026-12-04 滚动条要和窗口边缘一起走
+
+页面容器被冻结时，滚动条要是还挂在它里面，就会停在旧位置、和窗口右边框脱节。
+把 rail 挂到 self.main 上（place relx=1.0 anchor="ne"），切页时显隐：
+
+- settings → place + 置顶，其它页 → place_forget
+
+踩了两个坑：
+- `Canvas.lift()` 被 Canvas 自己的 `tag_raise` 覆盖，调用会报 "wrong # args"，
+  得用 `rail.tk.call("raise", rail._w)`
+- 拇指几何原来按内容 canvas 高度算，rail 跟 main 走之后两者高度可能不一致，
+  改成按 rail 高度映射
+
+实测：设置页显示、首页隐藏、切回显示；rail 右边缘 === main 右边缘；
+拖动中容器宽 991 不动而 rail 右边缘跟着 main 变。
