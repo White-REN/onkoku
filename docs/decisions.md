@@ -716,3 +716,14 @@ Canvas + 自绘细拇指（4px，悬停变浅），滚轮在页面内生效、�
 拇指：显示 高656，滚到底后 y=160
 GLOSSARY 在页面里：True
 ```
+
+**第二版又两个问题（用户反馈后修）**：
+
+1. **左边紧贴**：Canvas 内嵌窗口的 item 坐标不总是生效——`canvas.coords(window, 34, 26)`
+   设了，量出来 `body.rootx - canvas.rootx = 0`。改成把留白交给 `pack(padx=PAGE_PAD)`，
+   和原来 `_page_body` 用同一套机制，实测左侧 34px、右侧对称。
+2. **滚轮滚不动**：原来只在 canvas 的 `<Enter>` 里 `bind_all`，而指针实际落在内嵌
+   Frame 的子控件上，`<Enter>` 从不触发。改成 `canvas.bind("<MouseWheel>")` +
+   递归绑定所有子控件，实测在 Label 上滚一格 `yview 0.000 → 0.082`。
+
+验证手段：`Start-Process` 分离启动 + PIL 截图 + 直接量 `winfo_rootx`，比肉眼靠谱。
