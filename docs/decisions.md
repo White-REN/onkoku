@@ -765,3 +765,14 @@ Gemini 认可「冻结」思路，并确认原理：页面用 place(relwidth=1) 
 设置页里「拖动时 state=hidden」删掉，避免和全局冻结叠加双延迟。
 
 实测四页：每帧 78 → 50ms 左右，拖动期间子控件宽度纹丝不动（923 → 解冻后 932）。
+
+## 2026-12-04 发布 2.7.0
+
+- 标签 v2.7.0（指向 cc79541），已推送
+- GitHub Release「Onkoku 2.7.0」已发布，正文取自 `docs/release-notes-2.7.0.md`
+- 附件 `Onkoku-2.7.0-Setup.exe`（0.86 GB）手动上传
+- 环境里没有 gh CLI，也没有 GITHUB_TOKEN，所以正文靠浏览器填，
+  附件由用户拖拽上传。下次要全自动，得先装 gh 或提供 token。
+
+核对（匿名 API）：name=Onkoku 2.7.0，tag=v2.7.0，prerelease=false，
+附件 0.86 GB，下载链接 200。
