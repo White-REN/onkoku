@@ -2046,8 +2046,27 @@ class Onkoku(tk.Tk):
         body = tk.Frame(canvas, bg=BG)
         window = canvas.create_window((0, 0), window=body, anchor="nw")
 
+        # configure(scrollregion=…) 会再触发一次 yscrollcommand，回调里又改
+        # scrollregion 就成了死循环——界面一打开就单核满载。加个重入锁。
+        guard = {"busy": False}
+
         def layout(_event=None):
-            canvas.configure(scrollregion=canvas.bbox("all"))
+            if guard["busy"]:
+                return
+
+            guard["busy"] = True
+
+            try:
+                _layout()
+            finally:
+                guard["busy"] = False
+
+        def _layout():
+            region = canvas.bbox("all")
+
+            if region and canvas.cget("scrollregion") != " ".join(str(v) for v in region):
+                canvas.configure(scrollregion=region)
+
             canvas.itemconfigure(
                 window, width=max(1, canvas.winfo_width() - PAGE_PAD * 2)
             )
