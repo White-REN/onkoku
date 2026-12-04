@@ -2043,8 +2043,13 @@ class Onkoku(tk.Tk):
         thumb = tk.Frame(rail, bg=STROKE, width=4)
         thumb.pack_propagate(False)
 
+        # Canvas 内嵌窗口的 item 坐标在 Tk 里不总是生效（实测设了 34 却渲染在 0），
+        # 所以留白交给 pack 的内边距做——和原来 _page_body 用的是同一套机制
         body = tk.Frame(canvas, bg=BG)
         window = canvas.create_window((0, 0), window=body, anchor="nw")
+
+        content = tk.Frame(body, bg=BG)
+        content.pack(fill="both", expand=True, padx=PAGE_PAD, pady=(26, 22))
 
         # configure(scrollregion=…) 会再触发一次 yscrollcommand，回调里又改
         # scrollregion 就成了死循环——界面一打开就单核满载。加个重入锁。
@@ -2067,11 +2072,7 @@ class Onkoku(tk.Tk):
             if region and canvas.cget("scrollregion") != " ".join(str(v) for v in region):
                 canvas.configure(scrollregion=region)
 
-            canvas.itemconfigure(
-                window, width=max(1, canvas.winfo_width() - PAGE_PAD * 2)
-            )
-            # 和原来 _page_body 的 pady=(26, 22) 对齐，否则标题会贴住上边缘
-            canvas.coords(window, PAGE_PAD, 26)
+            canvas.itemconfigure(window, width=max(1, canvas.winfo_width()))
 
             view = max(1, canvas.winfo_height())
             total = max(1, body.winfo_reqheight() + 52)
@@ -2096,8 +2097,16 @@ class Onkoku(tk.Tk):
             canvas.yview_scroll(-1 if event.delta > 0 else 1, "units")
             layout()
 
-        canvas.bind("<Enter>", lambda _e: canvas.bind_all("<MouseWheel>", wheel))
-        canvas.bind("<Leave>", lambda _e: canvas.unbind_all("<MouseWheel>"))
+        # 内容铺在 canvas 上的 Frame 里，指针其实落在那些子控件上，
+        # canvas 自己收不到 <Enter>——所以必须逐个控件绑。
+        def bind_wheel_tree(widget):
+            widget.bind("<MouseWheel>", wheel)
+            for child in widget.winfo_children():
+                bind_wheel_tree(child)
+
+        canvas.bind("<MouseWheel>", wheel)
+        bind_wheel_tree(content)
+        self._scroll_refresh_wheel = lambda: bind_wheel_tree(content)
 
         drag = {"y": 0, "first": 0.0}
 
@@ -2119,7 +2128,7 @@ class Onkoku(tk.Tk):
         thumb.bind("<Enter>", lambda _e: thumb.configure(bg=TEXT_3))
         thumb.bind("<Leave>", lambda _e: thumb.configure(bg=STROKE))
 
-        return body
+        return content
 
     def _page_header(self, parent, eyebrow, title, desc):
         tk.Label(
@@ -2705,6 +2714,8 @@ class Onkoku(tk.Tk):
             glossary, text="例：お嬢ちゃん=大小姐   ミゲル=米格尔   ONE OK ROCK", bg=LAYER,
             fg=TEXT_3, font=(FONT_MONO, 8), anchor="w",
         ).pack(fill="x", pady=(6, 0))
+
+        self._scroll_refresh_wheel()
 
         storage = section("STORAGE")
 
