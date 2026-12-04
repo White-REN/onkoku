@@ -2539,7 +2539,7 @@ class Onkoku(tk.Tk):
             body,
             "SYSTEM  /  04",
             "设置",
-            "硬件、运行库、模型与存储",
+            "硬件、运行库与模型",
         )
 
         def section(title, note=None):
@@ -2671,7 +2671,38 @@ class Onkoku(tk.Tk):
 
         self._engine_changed(self.engine_var.get(), save=False)
 
-        # ---------------- 存储 ----------------
+        # ---------------- 模型总占用 ----------------
+        # 和「选哪个模型」是同一个问题的两面，单独占一节要用户自己跑去下面看
+        tk.Frame(models, bg=STROKE_SOFT, height=1).pack(fill="x", pady=(14, 0))
+
+        total_size = 0
+
+        for folder in (paths.BUNDLED_MODEL_DIR, MODEL_DIR):
+            if not folder.exists():
+                continue
+            for item in folder.glob("*"):
+                if item.is_file() and item.suffix in (".bin", ".gguf"):
+                    total_size += item.stat().st_size
+
+        total_row = tk.Frame(models, bg=LAYER)
+        total_row.pack(fill="x", pady=(12, 0))
+
+        Btn(total_row, "打开目录", self._open_models_folder, style="standard",
+            height=26, padx=14, bg=LAYER).pack(side="right")
+
+        total_left = tk.Frame(total_row, bg=LAYER)
+        total_left.pack(side="left", fill="x", expand=True)
+
+        tk.Label(
+            total_left, text="模型总占用", bg=LAYER, fg=TEXT,
+            font=(FONT_UI, 10), anchor="w",
+        ).pack(fill="x")
+
+        tk.Label(
+            total_left, text=f"{total_size / 1024 ** 3:.2f} GB", bg=LAYER, fg=TEXT_3,
+            font=(FONT_MONO, 8), anchor="w",
+        ).pack(fill="x", pady=(4, 0))
+
         # ---------------- 专名词表 ----------------
         # 识别和翻译都会用到，但和模型选择不是一回事：模型决定「用哪个」，
         # 词表决定「译成什么」，混在 MODEL 卡里容易被忽略
@@ -2716,34 +2747,6 @@ class Onkoku(tk.Tk):
         ).pack(fill="x", pady=(6, 0))
 
         self._scroll_refresh_wheel()
-
-        storage = section("STORAGE")
-
-        total = 0
-        for folder in (paths.BUNDLED_MODEL_DIR, MODEL_DIR):
-            if folder.exists():
-                for item in folder.glob("*"):
-                    if item.is_file() and item.suffix in (".bin", ".gguf"):
-                        total += item.stat().st_size
-
-        row = tk.Frame(storage, bg=LAYER)
-        row.pack(fill="x")
-
-        Btn(row, "打开目录", self._open_models_folder, style="standard",
-            height=26, padx=14, bg=LAYER).pack(side="right")
-
-        left = tk.Frame(row, bg=LAYER)
-        left.pack(side="left", fill="x", expand=True)
-
-        tk.Label(
-            left, text="模型总占用", bg=LAYER, fg=TEXT,
-            font=(FONT_UI, 10), anchor="w",
-        ).pack(fill="x")
-
-        tk.Label(
-            left, text=f"{total / 1024 ** 3:.2f} GB", bg=LAYER, fg=TEXT_3,
-            font=(FONT_MONO, 8), anchor="w",
-        ).pack(fill="x", pady=(4, 0))
 
     def _settings_model_row(self, parent, label, detail, path, first=False):
         row = tk.Frame(parent, bg=LAYER)
