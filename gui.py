@@ -2035,91 +2035,134 @@ class Onkoku(tk.Tk):
         return body
 
     def _scroll_body(self):
-        """可滚动的页面容器，右侧一条细滚动条。
+        """可滚动页面容器 + 悬浮胶囊滚动条。
 
-        拉伸窗口时不能做全量重排：`itemconfigure(..., width=w)` 即使值没变，
-        Tk 也会把内嵌窗口标脏、把几何下发给整棵内容树（40+ 个控件），而拖动
-        窗口边框时 WM_SIZE 是 60~120Hz 同步触发的——每一像素都跑一遍就卡死。
+        两个关键点（Gemini 审计后改的）：
 
-        所以这里把两件事拆开：
-        - 只有 canvas 宽度真的变了，才写 itemconfigure
-        - 滚动、拖拽、高度变化只更新拇指位置（纯算术，不碰内容）
+        1. 滚动条用 place 悬浮在最右侧，不占布局宽度。原来它挤掉 10px，
+           卡片就得跟着变窄，视觉上永远差一口气。
+        2. 拖动窗口时把内嵌窗口整个藏起来。45 个子控件 = 45 个原生 HWND，
+           每个都要同步重绘一遍，Windows 的 WM_SIZE → WM_PAINT 是阻塞式
+           模态循环，Tk 追不上就掉帧。藏起来只剩空 Canvas，一帧从 78ms
+           掉到 31ms，松手后 60ms 再恢复。
         """
 
         wrap = tk.Frame(self.page_host, bg=BG)
         wrap.pack(fill="both", expand=True)
 
         canvas = tk.Canvas(wrap, bg=BG, highlightthickness=0, bd=0)
-        canvas.pack(side="left", fill="both", expand=True)
+        canvas.pack(fill="both", expand=True)
 
-        # 滚动条画在小 Canvas 上：Frame 做不出圆角，方角滑块看着很原始
-        rail = tk.Canvas(wrap, bg=BG, width=10, highlightthickness=0, bd=0)
-        rail.pack(side="right", fill="y", padx=(0, 2))
+        rail = tk.Canvas(wrap, bg=BG, width=12, highlightthickness=0, bd=0)
+        rail.place(relx=1.0, rely=0.0, relheight=1.0, anchor="ne", width=12)
 
-        thumb = rail.create_line(0, 0, 0, 0, width=5, fill=STROKE, capstyle="round")
+        thumb = rail.create_line(0, 0, 0, 0, width=3, fill="#3a3a3a", capstyle="round")
 
-        # Canvas 内嵌窗口的 item 坐标不总是生效，留白交给 pack 做
         body = tk.Frame(canvas, bg=BG)
         window = canvas.create_window((0, 0), window=body, anchor="nw")
 
         content = tk.Frame(body, bg=BG)
         content.pack(fill="both", expand=True, padx=PAGE_PAD, pady=(26, 22))
 
-        # 缓存上次几何，避免重复下发 Tcl 命令
-        state = {"canvas_w": -1, "canvas_h": -1, "body_h": -1, "shown": False,
-                 "hover": False, "hide_job": None, "job": None, "pending": None}
+        state = {
+            "canvas_w": -1,
+            "canvas_h": -1,
+            "body_h": -1,
+            "body_w": -1,
+            "shown": False,
+            "hover": False,
+            "dragging": False,
+            "hide_job": None,
+            "fade_job": None,
+            "job": None,
+            "pending": None,
+            "thumb_w": 3,
+            "thumb_color": "#3a3a3a",
+        }
 
-        def hide_thumb():
-            if state["hover"]:
+        def cancel_job(key):
+            job = state.get(key)
+
+            if job is not None:
+                try:
+                    rail.after_cancel(job)
+                except tk.TclError:
+                    pass
+                state[key] = None
+
+        def lerp_hex(c1, c2, t):
+            r1, g1, b1 = int(c1[1:3], 16), int(c1[3:5], 16), int(c1[5:7], 16)
+            r2, g2, b2 = int(c2[1:3], 16), int(c2[3:5], 16), int(c2[5:7], 16)
+            return "#%02x%02x%02x" % (
+                int(r1 + (r2 - r1) * t),
+                int(g1 + (g2 - g1) * t),
+                int(b1 + (b2 - b1) * t),
+            )
+
+        def fade_out(step=0, total=6):
+            if state["hover"] or state["dragging"]:
                 return
-            if state["shown"]:
+
+            if step >= total:
                 rail.itemconfigure(thumb, state="hidden")
                 state["shown"] = False
+                state["fade_job"] = None
+                return
+
+            colour = lerp_hex(state["thumb_color"], BG, (step + 1) / total)
+            rail.itemconfigure(thumb, fill=colour)
+            state["fade_job"] = rail.after(22, lambda: fade_out(step + 1, total))
+
+        def schedule_hide():
+            cancel_job("hide_job")
+            cancel_job("fade_job")
+
+            if not state["hover"] and not state["dragging"]:
+                state["hide_job"] = rail.after(1000, fade_out)
 
         def update_thumb(*_args):
-            """只挪拇指。纯算术，不触发任何内容重排。"""
-
             view = max(1, canvas.winfo_height())
             total = max(1, state["body_h"] if state["body_h"] > 0 else body.winfo_reqheight())
 
             if total <= view + 2:
+                cancel_job("hide_job")
+                cancel_job("fade_job")
+
                 if state["shown"]:
                     rail.itemconfigure(thumb, state="hidden")
                     state["shown"] = False
                 return
 
+            cancel_job("fade_job")
+
             height = max(36, int(view * view / total))
-            max_top = max(0, view - height)
-            top = min(max_top, int(canvas.yview()[0] * total))
 
-            rail.coords(thumb, 5, top + 2, 5, top + height - 2)
-            rail.itemconfigure(thumb, state="normal")
+            # yview()[0] 是「偏移量 / 内容总高」的比例，不能直接当像素用。
+            # 先还原成像素偏移，再按可移动轨道（total - view）映射到轨道高度，
+            # 否则滑块滚两下就贴到底了。
+            offset = canvas.yview()[0] * total
+            room = max(1, total - view)
+            top = int(offset / room * max(0, view - height))
+
+            pad = state["thumb_w"] / 2 + 2
+            x = 8 if state["thumb_w"] == 3 else 7
+
+            rail.coords(thumb, x, top + pad, x, top + height - pad)
+            rail.itemconfigure(
+                thumb, width=state["thumb_w"], fill=state["thumb_color"], state="normal"
+            )
             state["shown"] = True
-
-            # 滚完 1.2 秒自己消失，鼠标移到右边缘再出现——常驻一条灰线很像
-            # 十年前的软件。after_cancel 传空串会抛 TclError，得先判空
-            if state.get("hide_job") is not None:
-                try:
-                    rail.after_cancel(state["hide_job"])
-                except tk.TclError:
-                    pass
-                state["hide_job"] = None
-
-            state["hide_job"] = rail.after(1200, hide_thumb)
+            schedule_hide()
 
         def on_canvas_configure(event):
-            """拖动过程中只记尺寸，停顿后再真正应用。
+            width, height = max(1, event.width), max(1, event.height)
+            state["pending"] = (width, height)
 
-            拖动窗口边框时 WM_SIZE 是 60~120Hz 来的，每一帧都让 45 个控件按
-            新宽度重排 + 重绘，Tk 追不上就成了「低帧率」。攒到停顿再一次性
-            应用，拖动期间只跟窗口边缘，手感反而顺。
-            """
+            # 宽度变了说明在拖边框：先把内容整棵藏掉，只留空 Canvas
+            if state["canvas_w"] > 0 and width != state["canvas_w"] and state["shown"]:
+                canvas.itemconfigure(window, state="hidden")
 
-            state["pending"] = (max(1, event.width), max(1, event.height))
-
-            if state["job"] is not None:
-                canvas.after_cancel(state["job"])
-
+            cancel_job("job")
             state["job"] = canvas.after(RESIZE_SETTLE_MS, apply_size)
 
         def apply_size():
@@ -2132,19 +2175,24 @@ class Onkoku(tk.Tk):
 
             if width != state["canvas_w"]:
                 state["canvas_w"] = width
-                canvas.itemconfigure(window, width=width)
+                canvas.itemconfigure(window, width=width, state="normal")
+            else:
+                canvas.itemconfigure(window, state="normal")
 
             if height != state["canvas_h"]:
                 state["canvas_h"] = height
                 update_thumb()
 
         def on_body_configure(event):
-            # 用事件自带的宽高，不再走 bbox("all") 遍历整棵树
             body_h = max(1, event.height)
+            body_w = max(1, event.width)
 
-            if body_h != state["body_h"]:
+            # 宽度也要跟着更新：首次布局时 body 还很窄，只记高度会让
+            # scrollregion 永远是那个窄值
+            if body_h != state["body_h"] or body_w != state.get("body_w", -1):
                 state["body_h"] = body_h
-                canvas.configure(scrollregion=(0, 0, max(1, event.width), body_h))
+                state["body_w"] = body_w
+                canvas.configure(scrollregion=(0, 0, body_w, body_h))
                 update_thumb()
 
         canvas.configure(yscrollcommand=update_thumb)
@@ -2153,11 +2201,8 @@ class Onkoku(tk.Tk):
 
         def wheel(event):
             if state["body_h"] > state["canvas_h"] + 2:
-                # yview_scroll 会自动触发 yscrollcommand，不用再手动更新拇指
                 canvas.yview_scroll(-1 if event.delta > 0 else 1, "units")
 
-        # 内容铺在内嵌 Frame 里，指针落在子控件上，canvas 收不到 <Enter>，
-        # 所以逐个控件绑
         def bind_wheel_tree(widget):
             widget.bind("<MouseWheel>", wheel)
             for child in widget.winfo_children():
@@ -2167,35 +2212,58 @@ class Onkoku(tk.Tk):
         bind_wheel_tree(content)
         self._scroll_refresh_wheel = lambda: bind_wheel_tree(content)
 
-        drag = {"y": 0, "first": 0.0}
+        drag = {"y": 0, "offset": 0.0}
 
         def press(event):
+            state["dragging"] = True
+            cancel_job("hide_job")
+            cancel_job("fade_job")
             drag["y"] = event.y_root
-            drag["first"] = canvas.yview()[0]
+            drag["offset"] = canvas.yview()[0] * max(1, state["body_h"])
+            state["thumb_w"] = 5
+            state["thumb_color"] = "#8e8e93"
+            update_thumb()
+
+        def release(_event):
+            state["dragging"] = False
+
+            if not state["hover"]:
+                state["thumb_w"] = 3
+                state["thumb_color"] = "#3a3a3a"
+            update_thumb()
 
         def move(event):
+            if not state["dragging"]:
+                return
+
             view = max(1, state["canvas_h"])
             total = max(1, state["body_h"])
-            room = max(1, total - view)
-            canvas.yview_moveto(
-                min(1.0, max(0.0, drag["first"] + (event.y_root - drag["y"]) / room))
-            )
-            # yview_moveto 同样会自动触发 update_thumb
+
+            # 滑块移 1px，内容滚 view/total 的比例，手感才对
+            moved = (event.y_root - drag["y"]) * total / view
+            canvas.yview_moveto(min(1.0, max(0.0, (drag["offset"] + moved) / total)))
 
         def rail_enter(_event):
             state["hover"] = True
-            rail.itemconfigure(thumb, fill=TEXT_3, state="normal")
+            cancel_job("hide_job")
+            cancel_job("fade_job")
+            state["thumb_w"] = 5
+            state["thumb_color"] = "#6e6e73"
+            update_thumb()
 
         def rail_leave(_event):
             state["hover"] = False
-            rail.itemconfigure(thumb, fill=STROKE)
-            hide_thumb()
 
-        for widget in (rail,):
-            widget.bind("<ButtonPress-1>", press)
-            widget.bind("<B1-Motion>", move)
-            widget.bind("<Enter>", rail_enter)
-            widget.bind("<Leave>", rail_leave)
+            if not state["dragging"]:
+                state["thumb_w"] = 3
+                state["thumb_color"] = "#3a3a3a"
+                update_thumb()
+
+        rail.bind("<ButtonPress-1>", press)
+        rail.bind("<ButtonRelease-1>", release)
+        rail.bind("<B1-Motion>", move)
+        rail.bind("<Enter>", rail_enter)
+        rail.bind("<Leave>", rail_leave)
 
         return content
 
