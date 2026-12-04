@@ -2026,8 +2026,13 @@ class Onkoku(tk.Tk):
     def _scroll_body(self):
         """可滚动的页面容器，右侧一条细滚动条。
 
-        设置页卡片越加越多，1080p 屏上最后一块会被切掉；没有滚动条的话，
-        用户只能靠拉高窗口才能看到，等于把它藏起来了。
+        拉伸窗口时不能做全量重排：`itemconfigure(..., width=w)` 即使值没变，
+        Tk 也会把内嵌窗口标脏、把几何下发给整棵内容树（40+ 个控件），而拖动
+        窗口边框时 WM_SIZE 是 60~120Hz 同步触发的——每一像素都跑一遍就卡死。
+
+        所以这里把两件事拆开：
+        - 只有 canvas 宽度真的变了，才写 itemconfigure
+        - 滚动、拖拽、高度变化只更新拇指位置（纯算术，不碰内容）
         """
 
         wrap = tk.Frame(self.page_host, bg=BG)
@@ -2043,62 +2048,67 @@ class Onkoku(tk.Tk):
         thumb = tk.Frame(rail, bg=STROKE, width=4)
         thumb.pack_propagate(False)
 
-        # Canvas 内嵌窗口的 item 坐标在 Tk 里不总是生效（实测设了 34 却渲染在 0），
-        # 所以留白交给 pack 的内边距做——和原来 _page_body 用的是同一套机制
+        # Canvas 内嵌窗口的 item 坐标不总是生效，留白交给 pack 做
         body = tk.Frame(canvas, bg=BG)
         window = canvas.create_window((0, 0), window=body, anchor="nw")
 
         content = tk.Frame(body, bg=BG)
         content.pack(fill="both", expand=True, padx=PAGE_PAD, pady=(26, 22))
 
-        # configure(scrollregion=…) 会再触发一次 yscrollcommand，回调里又改
-        # scrollregion 就成了死循环——界面一打开就单核满载。加个重入锁。
-        guard = {"busy": False}
+        # 缓存上次几何，避免重复下发 Tcl 命令
+        state = {"canvas_w": -1, "canvas_h": -1, "body_h": -1, "shown": False}
 
-        def layout(_event=None):
-            if guard["busy"]:
-                return
-
-            guard["busy"] = True
-
-            try:
-                _layout()
-            finally:
-                guard["busy"] = False
-
-        def _layout():
-            region = canvas.bbox("all")
-
-            if region and canvas.cget("scrollregion") != " ".join(str(v) for v in region):
-                canvas.configure(scrollregion=region)
-
-            canvas.itemconfigure(window, width=max(1, canvas.winfo_width()))
+        def update_thumb(*_args):
+            """只挪拇指。纯算术，不触发任何内容重排。"""
 
             view = max(1, canvas.winfo_height())
-            total = max(1, body.winfo_reqheight() + 52)
+            total = max(1, state["body_h"] if state["body_h"] > 0 else body.winfo_reqheight())
 
             if total <= view + 2:
-                thumb.place_forget()
+                if state["shown"]:
+                    thumb.place_forget()
+                    state["shown"] = False
                 return
 
             height = max(36, int(view * view / total))
-            first = canvas.yview()[0]
-            top = int(first * total)
-            thumb.place(x=3, y=min(top, view - height), width=4, height=height)
+            max_top = max(0, view - height)
+            top = min(max_top, int(canvas.yview()[0] * total))
+            thumb.place(x=3, y=top, width=4, height=height)
+            state["shown"] = True
 
-        def on_view(*_args):
-            layout()
+        def on_canvas_configure(event):
+            width = max(1, event.width)
+            height = max(1, event.height)
 
-        canvas.configure(yscrollcommand=on_view)
-        canvas.bind("<Configure>", layout)
-        body.bind("<Configure>", layout)
+            # 宽度没变就什么都不做——这一条是卡顿的根源
+            if width != state["canvas_w"]:
+                state["canvas_w"] = width
+                canvas.itemconfigure(window, width=width)
+
+            if height != state["canvas_h"]:
+                state["canvas_h"] = height
+                update_thumb()
+
+        def on_body_configure(event):
+            # 用事件自带的宽高，不再走 bbox("all") 遍历整棵树
+            body_h = max(1, event.height)
+
+            if body_h != state["body_h"]:
+                state["body_h"] = body_h
+                canvas.configure(scrollregion=(0, 0, max(1, event.width), body_h))
+                update_thumb()
+
+        canvas.configure(yscrollcommand=update_thumb)
+        canvas.bind("<Configure>", on_canvas_configure)
+        body.bind("<Configure>", on_body_configure)
 
         def wheel(event):
-            canvas.yview_scroll(-1 if event.delta > 0 else 1, "units")
-            layout()
+            if state["body_h"] > state["canvas_h"] + 2:
+                # yview_scroll 会自动触发 yscrollcommand，不用再手动更新拇指
+                canvas.yview_scroll(-1 if event.delta > 0 else 1, "units")
 
-        # 内容铺在 canvas 上的 Frame 里，指针其实落在那些子控件上，
-        # canvas 自己收不到 <Enter>——所以必须逐个控件绑。
+        # 内容铺在内嵌 Frame 里，指针落在子控件上，canvas 收不到 <Enter>，
+        # 所以逐个控件绑
         def bind_wheel_tree(widget):
             widget.bind("<MouseWheel>", wheel)
             for child in widget.winfo_children():
@@ -2115,13 +2125,13 @@ class Onkoku(tk.Tk):
             drag["first"] = canvas.yview()[0]
 
         def move(event):
-            view = max(1, canvas.winfo_height())
-            total = max(1, body.winfo_reqheight() + 26)
+            view = max(1, state["canvas_h"])
+            total = max(1, state["body_h"])
             room = max(1, total - view)
             canvas.yview_moveto(
                 min(1.0, max(0.0, drag["first"] + (event.y_root - drag["y"]) / room))
             )
-            layout()
+            # yview_moveto 同样会自动触发 update_thumb
 
         thumb.bind("<ButtonPress-1>", press)
         thumb.bind("<B1-Motion>", move)

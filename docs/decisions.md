@@ -727,3 +727,25 @@ GLOSSARY 在页面里：True
    递归绑定所有子控件，实测在 Label 上滚一格 `yview 0.000 → 0.082`。
 
 验证手段：`Start-Process` 分离启动 + PIL 截图 + 直接量 `winfo_rootx`，比肉眼靠谱。
+
+## 2026-12-04 拉伸卡顿：无条件 itemconfigure 引发布局风暴
+
+Gemini 的判断：我列的三个猜测里，第 2 条（无条件 `itemconfigure(width=)`）
+最致命，第 1、3 只是次要。
+
+机制：即使只拉高度、宽度没变，`itemconfigure(..., width=w)` 也会把内嵌窗口
+标脏，强制把几何重新下发给 body → content → 45 个子控件。拖动窗口边框时
+WM_SIZE 以 60~120Hz 同步触发，每个像素都跑一遍全量布局与重绘，主线程就卡死。
+
+改法（`_scroll_body` 重写）：
+
+- 只有 canvas 宽度真的变了才写 `itemconfigure`——这是关键的一条
+- `scrollregion` 改用 `<Configure>` 事件自带的宽高，不再 `bbox("all")` 遍历整棵树
+- 滚动、拖拽、高度变化只更新拇指（纯算术），`yview_scroll` 自己会触发
+  `yscrollcommand`，不用再手动调一次
+
+**实测**：只改高度 15 次，`itemconfigure(width=)` 调用次数 **15 → 0**；
+改宽度 10 次调用 9 次（首次宽度与初始一致，跳过）。
+
+注：单次拉伸耗时的绝对值没法比——同一份代码两次测能差 50ms，机器噪声太大。
+以调用次数为准，那是结构性的。
