@@ -2,7 +2,7 @@ from pathlib import Path
 import json
 import os
 import time
-from collections import deque
+from collections import Counter, deque
 import re
 import sys
 import urllib.request
@@ -375,6 +375,66 @@ def resolve_endpoint():
         raise RuntimeError(f"未知的翻译引擎：{engine}")
 
     return api_url, api_key, request_model, is_local
+
+
+KATAKANA_WORD = re.compile(r"[ァ-ヴ][ァ-ヴー]{3,}")
+
+
+def auto_glossary(blocks, min_count=2, limit=15):
+    """扫全片的片假名长词，让模型一次性给出译名。
+
+    动画里大量自造词（サイバーサイコ、ネットランナー 这类），7B 会在前半集
+    译成「网络行者」、后半集译成「黑客」——同一个词前后不一致，观众会以为
+    是两个东西。全片扫一遍、集中定一次译名，再塞进 system 提示，就统一了。
+
+    只取出现 ≥2 次的词：单集里反复出现的才算术语；出现一次的猜错了反而更糟。
+    实测 24 分钟的一集，这个门槛能捞到 5 个词（アラサカ、ソウルキラー 这类）。
+    """
+
+    counts = Counter()
+
+    for _, _, text in blocks:
+        for word in KATAKANA_WORD.findall(text or ""):
+            counts[word] += 1
+
+    picked = [word for word, count in counts.most_common() if count >= min_count][:limit]
+
+    # 用户手动填过的词不碰：他的译名一定比模型猜的准
+    existing = os.environ.get("ONKOKU_WHISPER_PROMPT", "")
+    manual = {
+        line.split("=", 1)[0].strip()
+        for line in existing.replace("，", "\n").splitlines()
+        if "=" in line
+    }
+
+    picked = [word for word in picked if word not in manual]
+
+    if len(picked) < 2:
+        return ""
+
+    # 逐个问。给一串词让它一次输出多行，7B 会把它们当成一句话合起来翻
+    # （实测 5 个词只回 1 行），逐个问反而稳，每个约 1 秒。
+    lines = []
+
+    for word in picked:
+
+        prompt = (
+            "把下面这个日语专有名词译成简体中文。"
+            "有通行译名就用通行译名，没有就音译。只输出译文，不要解释：\n"
+            f"{word}"
+        )
+
+        try:
+            answer = (complete(prompt, max_tokens=32) or "").strip()
+        except Exception:
+            continue
+
+        answer = answer.splitlines()[0].strip() if answer else ""
+
+        if answer and len(answer) <= 12 and not re.search(r"[ぁ-んァ-ヴ]", answer):
+            lines.append(f"{word}={answer}")
+
+    return "，".join(lines)
 
 
 def build_system_prompt():
@@ -1508,6 +1568,14 @@ def translate_srt(input_file):
     blocks = parse_blocks(text)
 
     total = len(blocks)
+
+    # 全片专有名词先定一次译名，避免前半集「网络行者」后半集「黑客」
+    auto = auto_glossary(blocks)
+
+    if auto:
+        existing = os.environ.get("ONKOKU_WHISPER_PROMPT", "").strip()
+        os.environ["ONKOKU_WHISPER_PROMPT"] = f"{existing}，{auto}" if existing else auto
+        print(f"自动词表：{auto}")
 
     # 断点续传：翻一条写一条，进程被杀 / 断电之后重跑能接着往下走
     existing = resume_prefix(blocks, output_file)
