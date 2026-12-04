@@ -2023,6 +2023,85 @@ class Onkoku(tk.Tk):
         body.pack(fill="both", expand=True, padx=PAGE_PAD, pady=(26, 22))
         return body
 
+    def _scroll_body(self):
+        """可滚动的页面容器，右侧一条细滚动条。
+
+        设置页卡片越加越多，1080p 屏上最后一块会被切掉；没有滚动条的话，
+        用户只能靠拉高窗口才能看到，等于把它藏起来了。
+        """
+
+        wrap = tk.Frame(self.page_host, bg=BG)
+        wrap.pack(fill="both", expand=True)
+
+        canvas = tk.Canvas(wrap, bg=BG, highlightthickness=0, bd=0)
+        canvas.pack(side="left", fill="both", expand=True)
+
+        rail = tk.Frame(wrap, bg=BG, width=9)
+        rail.pack(side="right", fill="y", padx=(0, 3))
+        rail.pack_propagate(False)
+
+        thumb = tk.Frame(rail, bg=STROKE, width=4)
+        thumb.pack_propagate(False)
+
+        body = tk.Frame(canvas, bg=BG)
+        window = canvas.create_window((0, 0), window=body, anchor="nw")
+
+        def layout(_event=None):
+            canvas.configure(scrollregion=canvas.bbox("all"))
+            canvas.itemconfigure(
+                window, width=max(1, canvas.winfo_width() - PAGE_PAD * 2)
+            )
+            # 和原来 _page_body 的 pady=(26, 22) 对齐，否则标题会贴住上边缘
+            canvas.coords(window, PAGE_PAD, 26)
+
+            view = max(1, canvas.winfo_height())
+            total = max(1, body.winfo_reqheight() + 52)
+
+            if total <= view + 2:
+                thumb.place_forget()
+                return
+
+            height = max(36, int(view * view / total))
+            first = canvas.yview()[0]
+            top = int(first * total)
+            thumb.place(x=3, y=min(top, view - height), width=4, height=height)
+
+        def on_view(*_args):
+            layout()
+
+        canvas.configure(yscrollcommand=on_view)
+        canvas.bind("<Configure>", layout)
+        body.bind("<Configure>", layout)
+
+        def wheel(event):
+            canvas.yview_scroll(-1 if event.delta > 0 else 1, "units")
+            layout()
+
+        canvas.bind("<Enter>", lambda _e: canvas.bind_all("<MouseWheel>", wheel))
+        canvas.bind("<Leave>", lambda _e: canvas.unbind_all("<MouseWheel>"))
+
+        drag = {"y": 0, "first": 0.0}
+
+        def press(event):
+            drag["y"] = event.y_root
+            drag["first"] = canvas.yview()[0]
+
+        def move(event):
+            view = max(1, canvas.winfo_height())
+            total = max(1, body.winfo_reqheight() + 26)
+            room = max(1, total - view)
+            canvas.yview_moveto(
+                min(1.0, max(0.0, drag["first"] + (event.y_root - drag["y"]) / room))
+            )
+            layout()
+
+        thumb.bind("<ButtonPress-1>", press)
+        thumb.bind("<B1-Motion>", move)
+        thumb.bind("<Enter>", lambda _e: thumb.configure(bg=TEXT_3))
+        thumb.bind("<Leave>", lambda _e: thumb.configure(bg=STROKE))
+
+        return body
+
     def _page_header(self, parent, eyebrow, title, desc):
         tk.Label(
             parent, text=eyebrow, bg=BG, fg=TEXT_3,
@@ -2426,7 +2505,7 @@ class Onkoku(tk.Tk):
             height=28, padx=12, bg=LAYER).pack(side="right")
 
     def _page_settings(self):
-        body = self._page_body()
+        body = self._scroll_body()
 
         self._page_header(
             body,
@@ -2515,49 +2594,6 @@ class Onkoku(tk.Tk):
         # 拆成两块会让翻译模型出现两次（MODEL 里一次、ENGINE 里一次）。
         models = section("MODEL")
 
-        # 专名词表：交给 whisper 当 initial_prompt，压同音误识别
-        tk.Label(
-            models, text="专名词表", bg=LAYER, fg=TEXT,
-            font=(FONT_UI, 10), anchor="w",
-        ).pack(fill="x")
-
-        tk.Label(
-            models,
-            text="每行一个「日文=中文」。左边喂给语音识别纠音，"
-                 "右边作为固定译名交给翻译。只写日文也行，那就只起纠音作用。",
-
-            bg=LAYER, fg=TEXT_3, font=(FONT_UI, 9), anchor="w",
-            justify="left", wraplength=560,
-        ).pack(fill="x", pady=(4, 6))
-
-        prompt_box = tk.Frame(
-            models, bg=BG, highlightthickness=1, highlightbackground=STROKE
-        )
-        prompt_box.pack(fill="x")
-
-        prompt_entry = tk.Entry(
-            prompt_box, textvariable=self.prompt_var, bg=BG, fg=TEXT,
-            insertbackground=ACCENT, relief="flat", bd=0,
-            highlightthickness=0, font=(FONT_MONO, 9),
-        )
-        prompt_entry.pack(fill="x", padx=9, pady=5)
-        prompt_entry.bind(
-            "<FocusIn>",
-            lambda _e: prompt_box.configure(highlightbackground=ACCENT_DIM),
-        )
-        prompt_entry.bind(
-            "<FocusOut>",
-            lambda _e: (
-                prompt_box.configure(highlightbackground=STROKE),
-                self._save_translation_config(),
-            ),
-        )
-
-        tk.Label(
-            models, text="例：お嬢ちゃん=大小姐   ミゲル=米格尔   ONE OK ROCK", bg=LAYER,
-            fg=TEXT_3, font=(FONT_MONO, 8), anchor="w",
-        ).pack(fill="x", pady=(6, 0))
-
         tk.Frame(models, bg=STROKE_SOFT, height=1).pack(fill="x", pady=(14, 0))
 
         tier = paths.transcribe_tier()
@@ -2608,6 +2644,49 @@ class Onkoku(tk.Tk):
         self._engine_changed(self.engine_var.get(), save=False)
 
         # ---------------- 存储 ----------------
+        # ---------------- 专名词表 ----------------
+        # 识别和翻译都会用到，但和模型选择不是一回事：模型决定「用哪个」，
+        # 词表决定「译成什么」，混在 MODEL 卡里容易被忽略
+        glossary = section("GLOSSARY", "译名对照")
+
+        # 专名词表：交给 whisper 当 initial_prompt，压同音误识别
+        tk.Label(
+            glossary,
+            text="每行一个「日文=中文」。左边喂给语音识别纠音，"
+                 "右边作为固定译名交给翻译。只写日文也行，那就只起纠音作用。",
+
+            bg=LAYER, fg=TEXT_3, font=(FONT_UI, 9), anchor="w",
+            justify="left", wraplength=560,
+        ).pack(fill="x", pady=(4, 6))
+
+        prompt_box = tk.Frame(
+            glossary, bg=BG, highlightthickness=1, highlightbackground=STROKE
+        )
+        prompt_box.pack(fill="x")
+
+        prompt_entry = tk.Entry(
+            prompt_box, textvariable=self.prompt_var, bg=BG, fg=TEXT,
+            insertbackground=ACCENT, relief="flat", bd=0,
+            highlightthickness=0, font=(FONT_MONO, 9),
+        )
+        prompt_entry.pack(fill="x", padx=9, pady=5)
+        prompt_entry.bind(
+            "<FocusIn>",
+            lambda _e: prompt_box.configure(highlightbackground=ACCENT_DIM),
+        )
+        prompt_entry.bind(
+            "<FocusOut>",
+            lambda _e: (
+                prompt_box.configure(highlightbackground=STROKE),
+                self._save_translation_config(),
+            ),
+        )
+
+        tk.Label(
+            glossary, text="例：お嬢ちゃん=大小姐   ミゲル=米格尔   ONE OK ROCK", bg=LAYER,
+            fg=TEXT_3, font=(FONT_MONO, 8), anchor="w",
+        ).pack(fill="x", pady=(6, 0))
+
         storage = section("STORAGE")
 
         total = 0
