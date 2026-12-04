@@ -2096,9 +2096,15 @@ class Onkoku(tk.Tk):
             rail.itemconfigure(thumb, state="normal")
             state["shown"] = True
 
-            # 滚完 1.2 秒自己淡出，鼠标移到右边缘再出现——
-            # 常驻一条灰线很像十年前的软件
-            rail.after_cancel(state.get("hide_job") or "")
+            # 滚完 1.2 秒自己消失，鼠标移到右边缘再出现——常驻一条灰线很像
+            # 十年前的软件。after_cancel 传空串会抛 TclError，得先判空
+            if state.get("hide_job") is not None:
+                try:
+                    rail.after_cancel(state["hide_job"])
+                except tk.TclError:
+                    pass
+                state["hide_job"] = None
+
             state["hide_job"] = rail.after(1200, hide_thumb)
 
         def on_canvas_configure(event):
