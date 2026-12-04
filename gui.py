@@ -50,6 +50,9 @@ RADIUS = 10       # 卡片
 RADIUS_CTRL = 6   # 控件
 
 PAGE_PAD = 34
+
+# 拖动窗口时内容重排的延迟：小于这个间隔的连续 Configure 合并成一次
+RESIZE_SETTLE_MS = 70
 SIDEBAR_W = 208
 
 
@@ -403,6 +406,13 @@ class Card(tk.Frame):
         if width <= 2 or height <= 2:
             return
 
+        # 尺寸没变就不重画：每张卡都是 delete("all") + 重建圆角矩形，
+        # 拉伸时 8 张卡一起重建，光这一步就很可观
+        if getattr(self, "_drawn_size", None) == (width, height):
+            return
+
+        self._drawn_size = (width, height)
+
         self.canvas.delete("card")
         round_rect(
             self.canvas, 0, 0, width, height,
@@ -413,6 +423,7 @@ class Card(tk.Frame):
         if color == self.outline:
             return
         self.outline = color
+        self._drawn_size = None
         self._redraw()
 
 
@@ -2041,12 +2052,11 @@ class Onkoku(tk.Tk):
         canvas = tk.Canvas(wrap, bg=BG, highlightthickness=0, bd=0)
         canvas.pack(side="left", fill="both", expand=True)
 
-        rail = tk.Frame(wrap, bg=BG, width=9)
-        rail.pack(side="right", fill="y", padx=(0, 3))
-        rail.pack_propagate(False)
+        # 滚动条画在小 Canvas 上：Frame 做不出圆角，方角滑块看着很原始
+        rail = tk.Canvas(wrap, bg=BG, width=10, highlightthickness=0, bd=0)
+        rail.pack(side="right", fill="y", padx=(0, 2))
 
-        thumb = tk.Frame(rail, bg=STROKE, width=4)
-        thumb.pack_propagate(False)
+        thumb = rail.create_line(0, 0, 0, 0, width=5, fill=STROKE, capstyle="round")
 
         # Canvas 内嵌窗口的 item 坐标不总是生效，留白交给 pack 做
         body = tk.Frame(canvas, bg=BG)
@@ -2056,7 +2066,15 @@ class Onkoku(tk.Tk):
         content.pack(fill="both", expand=True, padx=PAGE_PAD, pady=(26, 22))
 
         # 缓存上次几何，避免重复下发 Tcl 命令
-        state = {"canvas_w": -1, "canvas_h": -1, "body_h": -1, "shown": False}
+        state = {"canvas_w": -1, "canvas_h": -1, "body_h": -1, "shown": False,
+                 "hover": False, "hide_job": None, "job": None, "pending": None}
+
+        def hide_thumb():
+            if state["hover"]:
+                return
+            if state["shown"]:
+                rail.itemconfigure(thumb, state="hidden")
+                state["shown"] = False
 
         def update_thumb(*_args):
             """只挪拇指。纯算术，不触发任何内容重排。"""
@@ -2066,21 +2084,46 @@ class Onkoku(tk.Tk):
 
             if total <= view + 2:
                 if state["shown"]:
-                    thumb.place_forget()
+                    rail.itemconfigure(thumb, state="hidden")
                     state["shown"] = False
                 return
 
             height = max(36, int(view * view / total))
             max_top = max(0, view - height)
             top = min(max_top, int(canvas.yview()[0] * total))
-            thumb.place(x=3, y=top, width=4, height=height)
+
+            rail.coords(thumb, 5, top + 2, 5, top + height - 2)
+            rail.itemconfigure(thumb, state="normal")
             state["shown"] = True
 
-        def on_canvas_configure(event):
-            width = max(1, event.width)
-            height = max(1, event.height)
+            # 滚完 1.2 秒自己淡出，鼠标移到右边缘再出现——
+            # 常驻一条灰线很像十年前的软件
+            rail.after_cancel(state.get("hide_job") or "")
+            state["hide_job"] = rail.after(1200, hide_thumb)
 
-            # 宽度没变就什么都不做——这一条是卡顿的根源
+        def on_canvas_configure(event):
+            """拖动过程中只记尺寸，停顿后再真正应用。
+
+            拖动窗口边框时 WM_SIZE 是 60~120Hz 来的，每一帧都让 45 个控件按
+            新宽度重排 + 重绘，Tk 追不上就成了「低帧率」。攒到停顿再一次性
+            应用，拖动期间只跟窗口边缘，手感反而顺。
+            """
+
+            state["pending"] = (max(1, event.width), max(1, event.height))
+
+            if state["job"] is not None:
+                canvas.after_cancel(state["job"])
+
+            state["job"] = canvas.after(RESIZE_SETTLE_MS, apply_size)
+
+        def apply_size():
+            state["job"] = None
+
+            if not state.get("pending"):
+                return
+
+            width, height = state["pending"]
+
             if width != state["canvas_w"]:
                 state["canvas_w"] = width
                 canvas.itemconfigure(window, width=width)
@@ -2133,10 +2176,20 @@ class Onkoku(tk.Tk):
             )
             # yview_moveto 同样会自动触发 update_thumb
 
-        thumb.bind("<ButtonPress-1>", press)
-        thumb.bind("<B1-Motion>", move)
-        thumb.bind("<Enter>", lambda _e: thumb.configure(bg=TEXT_3))
-        thumb.bind("<Leave>", lambda _e: thumb.configure(bg=STROKE))
+        def rail_enter(_event):
+            state["hover"] = True
+            rail.itemconfigure(thumb, fill=TEXT_3, state="normal")
+
+        def rail_leave(_event):
+            state["hover"] = False
+            rail.itemconfigure(thumb, fill=STROKE)
+            hide_thumb()
+
+        for widget in (rail,):
+            widget.bind("<ButtonPress-1>", press)
+            widget.bind("<B1-Motion>", move)
+            widget.bind("<Enter>", rail_enter)
+            widget.bind("<Leave>", rail_leave)
 
         return content
 
