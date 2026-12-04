@@ -446,8 +446,9 @@ def measure(ja_cues, zh_cues, reference=""):
     # ---- 数字保留 ----
     # 日文「2回目」译成「第二次」是正确译法，不能算漏译，
     # 所以阿拉伯数字和中文数字都接受
-    wanted = set(NUMBER.findall("".join(j for j, _ in pairs)))
-    zh_all = "".join(t for _, _, t in zh_cues)
+    # 日文写「3,000円」、中文写「3000日元」，千位分隔符要先去干净再比
+    wanted = set(NUMBER.findall("".join(j for j, _ in pairs).replace(",", "")))
+    zh_all = "".join(t for _, _, t in zh_cues).replace(",", "")
 
     def number_kept(value):
         if value in zh_all:
