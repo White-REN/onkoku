@@ -52,7 +52,7 @@ RADIUS_CTRL = 6   # 控件
 PAGE_PAD = 34
 
 # 拖动窗口时内容重排的延迟：小于这个间隔的连续 Configure 合并成一次
-RESIZE_SETTLE_MS = 70
+RESIZE_SETTLE_MS = 130
 SIDEBAR_W = 208
 
 
@@ -1905,9 +1905,90 @@ class Onkoku(tk.Tk):
         self.main = tk.Frame(self, bg=BG)
         self.main.pack(side="left", fill="both", expand=True)
 
+        self._init_resize_freeze()
+
     # --------------------------------------------------------
     # Navigation
     # --------------------------------------------------------
+
+    def _init_resize_freeze(self):
+        """拖动窗口时冻结当前页的像素尺寸，停顿后一次性重排。
+
+        各页面都用 place(relwidth=1, relheight=1) 铺满 self.main，所以窗口
+        宽高每变 1px，Tk 就重算一遍 host 尺寸、下发 <Configure>，级联引爆
+        里面所有控件。Windows 的 WM_SIZE → WM_PAINT 是同步阻塞循环，一轮
+        没画完就不处理下一轮，于是掉帧。
+
+        这里在拖动第一帧把 host 钉死成当时的像素尺寸（relwidth/relheight 清空），
+        Tk 眼里它的大小就是常量，子控件收不到 <Configure>，自然不重排。
+        130ms 没有新尺寸就解冻，恢复自适应并只重排这一次。
+        """
+
+        self._freeze_state = {"frozen": False, "job": None, "last_size": (-1, -1)}
+
+        def thaw():
+            state = self._freeze_state
+
+            if state["job"] is not None:
+                try:
+                    self.main.after_cancel(state["job"])
+                except tk.TclError:
+                    pass
+                state["job"] = None
+
+            if not state["frozen"]:
+                return
+
+            state["frozen"] = False
+            host = self._pages.get(self.current_page)
+
+            if host is not None and host.winfo_ismapped():
+                host.place_configure(
+                    x=0, y=0, width="", height="", relwidth=1, relheight=1
+                )
+
+        def on_main_configure(event):
+            state = self._freeze_state
+            size = (event.width, event.height)
+
+            # 只管尺寸，不管单纯的位置变化
+            if size == state["last_size"]:
+                return
+
+            state["last_size"] = size
+
+            # 切页动画正在跑，别去动坐标
+            if getattr(self, "_page_anim", None) is not None:
+                return
+
+            host = self._pages.get(self.current_page)
+
+            if host is None or not host.winfo_ismapped():
+                return
+
+            if not state["frozen"]:
+                width, height = host.winfo_width(), host.winfo_height()
+
+                if width > 1 and height > 1:
+                    state["frozen"] = True
+                    host.place_configure(
+                        x=0, y=0, width=width, height=height,
+                        relwidth="", relheight="",
+                    )
+
+            if state["job"] is not None:
+                try:
+                    self.main.after_cancel(state["job"])
+                except tk.TclError:
+                    pass
+
+            state["job"] = self.main.after(RESIZE_SETTLE_MS, thaw)
+
+        self._thaw_page = thaw
+        self.main.bind("<Configure>", on_main_configure, add="+")
+
+        # 松手瞬间立刻解冻，不用干等 130ms
+        self.bind_all("<ButtonRelease-1>", lambda _e: thaw(), add="+")
 
     def _goto(self, page, animate=True):
         """切页。每个页面只构建一次，之后只切换显示。
@@ -1922,6 +2003,9 @@ class Onkoku(tk.Tk):
             item.set_active(key == page)
 
         cancel_after(self, "_page_anim")
+
+        if hasattr(self, "_thaw_page"):
+            self._thaw_page()
 
         host = self._pages.get(page)
 
@@ -2158,10 +2242,8 @@ class Onkoku(tk.Tk):
             width, height = max(1, event.width), max(1, event.height)
             state["pending"] = (width, height)
 
-            # 宽度变了说明在拖边框：先把内容整棵藏掉，只留空 Canvas
-            if state["canvas_w"] > 0 and width != state["canvas_w"] and state["shown"]:
-                canvas.itemconfigure(window, state="hidden")
-
+            # 内容整棵藏起来那套已经去掉：全局冻结（_init_resize_freeze）在
+            # 更外层就挡住了重排，这里只管把宽度攒到停顿后应用
             cancel_job("job")
             state["job"] = canvas.after(RESIZE_SETTLE_MS, apply_size)
 
@@ -2175,9 +2257,7 @@ class Onkoku(tk.Tk):
 
             if width != state["canvas_w"]:
                 state["canvas_w"] = width
-                canvas.itemconfigure(window, width=width, state="normal")
-            else:
-                canvas.itemconfigure(window, state="normal")
+                canvas.itemconfigure(window, width=width)
 
             if height != state["canvas_h"]:
                 state["canvas_h"] = height
