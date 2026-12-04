@@ -54,8 +54,6 @@ PAGE_PAD = 34
 # 拖动窗口时内容重排的延迟：小于这个间隔的连续 Configure 合并成一次
 RESIZE_SETTLE_MS = 130
 
-# 解冻后内容吸附到新尺寸的补间时长：0 就是瞬移，太长会显得拖沓
-THAW_MS = 150
 SIDEBAR_W = 208
 
 
@@ -1914,6 +1912,22 @@ class Onkoku(tk.Tk):
     # Navigation
     # --------------------------------------------------------
 
+    @staticmethod
+    def _mouse_down():
+        """左键是否还按着。
+
+        拖窗口边框时 Windows 自己接管鼠标，Tk 收不到 ButtonPress/Release，
+        只能直接问系统。没有这个判断，慢慢拖时每 130ms 就会解冻一次、
+        下一帧又冻结回去，页面就在两个尺寸之间反复横跳——看起来就是闪烁。
+        """
+
+        try:
+            import ctypes
+
+            return bool(ctypes.windll.user32.GetAsyncKeyState(0x01) & 0x8000)
+        except Exception:
+            return False
+
     def _init_resize_freeze(self):
         """拖动窗口时冻结当前页的像素尺寸，停顿后一次性重排。
 
@@ -1949,6 +1963,11 @@ class Onkoku(tk.Tk):
             if not state["frozen"]:
                 return
 
+            if self._mouse_down():
+                # 还在拖：别解冻，过一会儿再看，等真松手
+                state["job"] = self.main.after(80, thaw)
+                return
+
             state["frozen"] = False
             host = self._pages.get(self.current_page)
 
@@ -1964,19 +1983,38 @@ class Onkoku(tk.Tk):
                 restore_relative(host)
                 return
 
-            def frame(p):
+            # 一帧重排就要 50~80ms，按时间补间只画得出两三帧、看着像瞬移。
+            # 改成固定 4 步：每步之间让 Tk 空转一次，帧数才稳定可见
+            steps = 4
+
+            def step(index=1):
+                try:
+                    if not host.winfo_exists():
+                        return
+                except tk.TclError:
+                    return
+
+                # 用线性而不是 ease_out：ease_out 第一步就走完八成，
+                # 剩下的几步都在原地蹭，看着还是「跳一下然后不动」
+                p = index / steps
                 place_w = max(1, int(start_w + (target_w - start_w) * p))
                 place_h = max(1, int(start_h + (target_h - start_h) * p))
+
                 host.place_configure(
                     x=0, y=0, width=place_w, height=place_h,
                     relwidth="", relheight="",
                 )
 
-                if p >= 0.999:
+                if index >= steps:
                     # 落到像素尺寸后再切回相对布局，避免累积误差
                     restore_relative(host)
+                    return
 
-            run_tween(self.main, THAW_MS, frame, attr="_thaw_anim")
+                # 必须是真延迟：after(0) 会被同一次 update 全部吃掉，
+                # 四步挤在一帧里跑完，看起来还是瞬移
+                self.main.after(18, lambda: step(index + 1))
+
+            step()
 
         def on_main_configure(event):
             state = self._freeze_state
