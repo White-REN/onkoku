@@ -54,6 +54,10 @@ PAGE_PAD = 34
 # 拖动窗口时内容重排的延迟：小于这个间隔的连续 Configure 合并成一次
 RESIZE_SETTLE_MS = 130
 
+# 拖动时内容跟随的最高频率：65ms 一次约等于 15 FPS，
+# 比每像素都重排（78ms/帧、追不上）跟手，又比完全冻结自然
+RESIZE_THROTTLE_MS = 65
+
 SIDEBAR_W = 208
 
 
@@ -692,8 +696,9 @@ class Bar(tk.Canvas):
         cancel_after(self, "_anim")
 
         if abs(self._value - value) < 0.5:
+            # 值没变就别重画。首页 _home_tick 每 280ms 调一次 set()，
+            # 原来这里照画不误 = 每 280ms delete("all") 重建一遍，看着就在闪
             self._value = value
-            self._draw()
             return
 
         start = self._value
@@ -1673,6 +1678,10 @@ class Onkoku(tk.Tk):
         self.bind("<Control-Return>", lambda _e: self._start_current())
         self.protocol("WM_DELETE_WINDOW", self._on_close)
 
+        # 双缓冲（WS_EX_COMPOSITED）在 Tk 上会引发重绘死循环，实测直接把
+        # 进程挂死（CPU 100% 十几秒不返回），所以不能用。首页的闪烁另有原因，
+        # 见 Bar.set 里「值没变就别重画」那段。
+
         self._goto("home")
         self.after(20, self._apply_dark_titlebar)
         self.after(300, self._apply_dark_titlebar)
@@ -1914,12 +1923,7 @@ class Onkoku(tk.Tk):
 
     @staticmethod
     def _mouse_down():
-        """左键是否还按着。
-
-        拖窗口边框时 Windows 自己接管鼠标，Tk 收不到 ButtonPress/Release，
-        只能直接问系统。没有这个判断，慢慢拖时每 130ms 就会解冻一次、
-        下一帧又冻结回去，页面就在两个尺寸之间反复横跳——看起来就是闪烁。
-        """
+        """左键是否还按着。拖窗口边框时 Windows 接管鼠标，Tk 收不到按下/松开。"""
 
         try:
             import ctypes
@@ -1929,24 +1933,48 @@ class Onkoku(tk.Tk):
             return False
 
     def _init_resize_freeze(self):
-        """拖动窗口时冻结当前页的像素尺寸，停顿后一次性重排。
+        """拖动窗口时按 65ms 一档跟随，松手再做最后一次精确对齐。
 
-        各页面都用 place(relwidth=1, relheight=1) 铺满 self.main，所以窗口
-        宽高每变 1px，Tk 就重算一遍 host 尺寸、下发 <Configure>，级联引爆
-        里面所有控件。Windows 的 WM_SIZE → WM_PAINT 是同步阻塞循环，一轮
-        没画完就不处理下一轮，于是掉帧。
+        走过的弯路记一下：
 
-        这里在拖动第一帧把 host 钉死成当时的像素尺寸（relwidth/relheight 清空），
-        Tk 眼里它的大小就是常量，子控件收不到 <Configure>，自然不重排。
-        130ms 没有新尺寸就解冻，恢复自适应并只重排这一次。
+        - 每帧都重排：一帧 78ms，追不上，卡。
+        - 完全冻结、松手才动：不卡了，但内容「死」在拖动过程中，用户觉得失控。
+        - 隐藏内容：闪。
+
+        所以取中间：拖动期间容器仍然是固定像素（这样 Tk 不会每像素重排一次），
+        但每 65ms 主动把它拉到当前窗口尺寸——约 15 FPS 的跟随，看得见在动，
+        又不会把自己拖死。
         """
 
-        self._freeze_state = {"frozen": False, "job": None, "last_size": (-1, -1)}
+        self._freeze_state = {
+            "frozen": False,
+            "job": None,
+            "last_size": (-1, -1),
+            "last_apply": 0.0,
+            "pending": None,
+            "settle": None,
+        }
 
         def restore_relative(host):
             host.place_configure(
                 x=0, y=0, width="", height="", relwidth=1, relheight=1
             )
+
+        def apply_size():
+            state = self._freeze_state
+            state["job"] = None
+
+            host = self._pages.get(self.current_page)
+
+            if host is None or not host.winfo_ismapped() or state["pending"] is None:
+                return
+
+            width, height = state["pending"]
+            host.place_configure(
+                x=0, y=0, width=max(1, width), height=max(1, height),
+                relwidth="", relheight="",
+            )
+            state["last_apply"] = time.perf_counter()
 
         def thaw():
             state = self._freeze_state
@@ -1958,75 +1986,32 @@ class Onkoku(tk.Tk):
                     pass
                 state["job"] = None
 
-            cancel_after(self.main, "_thaw_anim")
+            state["settle"] = None
 
             if not state["frozen"]:
                 return
 
             if self._mouse_down():
-                # 还在拖：别解冻，过一会儿再看，等真松手
-                state["job"] = self.main.after(80, thaw)
+                # 还在拖就继续跟，别急着收尾
+                state["job"] = self.main.after(60, thaw)
                 return
 
             state["frozen"] = False
             host = self._pages.get(self.current_page)
 
-            if host is None or not host.winfo_ismapped():
-                return
-
-            start_w, start_h = host.winfo_width(), host.winfo_height()
-            target_w = max(1, self.main.winfo_width())
-            target_h = max(1, self.main.winfo_height())
-
-            # 只差几个像素就别动画了，白白多刷几帧
-            if abs(target_w - start_w) <= 6 and abs(target_h - start_h) <= 6:
+            if host is not None and host.winfo_ismapped():
+                # 最后一步用相对布局精确贴合，避免累积误差
                 restore_relative(host)
-                return
-
-            # 一帧重排就要 50~80ms，按时间补间只画得出两三帧、看着像瞬移。
-            # 改成固定 4 步：每步之间让 Tk 空转一次，帧数才稳定可见
-            steps = 4
-
-            def step(index=1):
-                try:
-                    if not host.winfo_exists():
-                        return
-                except tk.TclError:
-                    return
-
-                # 用线性而不是 ease_out：ease_out 第一步就走完八成，
-                # 剩下的几步都在原地蹭，看着还是「跳一下然后不动」
-                p = index / steps
-                place_w = max(1, int(start_w + (target_w - start_w) * p))
-                place_h = max(1, int(start_h + (target_h - start_h) * p))
-
-                host.place_configure(
-                    x=0, y=0, width=place_w, height=place_h,
-                    relwidth="", relheight="",
-                )
-
-                if index >= steps:
-                    # 落到像素尺寸后再切回相对布局，避免累积误差
-                    restore_relative(host)
-                    return
-
-                # 必须是真延迟：after(0) 会被同一次 update 全部吃掉，
-                # 四步挤在一帧里跑完，看起来还是瞬移
-                self.main.after(18, lambda: step(index + 1))
-
-            step()
 
         def on_main_configure(event):
             state = self._freeze_state
             size = (event.width, event.height)
 
-            # 只管尺寸，不管单纯的位置变化
             if size == state["last_size"]:
                 return
 
             state["last_size"] = size
 
-            # 切页动画正在跑，别去动坐标
             if getattr(self, "_page_anim", None) is not None:
                 return
 
@@ -2036,7 +2021,6 @@ class Onkoku(tk.Tk):
                 return
 
             if not state["frozen"]:
-                cancel_after(self.main, "_thaw_anim")
                 width, height = host.winfo_width(), host.winfo_height()
 
                 if width > 1 and height > 1:
@@ -2046,19 +2030,28 @@ class Onkoku(tk.Tk):
                         relwidth="", relheight="",
                     )
 
-            if state["job"] is not None:
+            state["pending"] = (max(1, event.width), max(1, event.height))
+
+            # Leading + interval 节流：第一下立刻跟，之后最快 65ms 一次
+            elapsed = (time.perf_counter() - state["last_apply"]) * 1000
+
+            if elapsed >= RESIZE_THROTTLE_MS:
+                apply_size()
+            elif state["job"] is None:
+                state["job"] = self.main.after(
+                    int(RESIZE_THROTTLE_MS - elapsed) + 1, apply_size
+                )
+
+            if state["settle"] is not None:
                 try:
-                    self.main.after_cancel(state["job"])
+                    self.main.after_cancel(state["settle"])
                 except tk.TclError:
                     pass
+            state["settle"] = self.main.after(RESIZE_SETTLE_MS, thaw)
 
-            state["job"] = self.main.after(RESIZE_SETTLE_MS, thaw)
-
+        state = self._freeze_state
         self._thaw_page = thaw
         self.main.bind("<Configure>", on_main_configure, add="+")
-
-        # 松手瞬间立刻解冻，不用干等 130ms
-        self.bind_all("<ButtonRelease-1>", lambda _e: thaw(), add="+")
 
     def _goto(self, page, animate=True):
         """切页。每个页面只构建一次，之后只切换显示。
