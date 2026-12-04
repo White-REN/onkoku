@@ -53,6 +53,9 @@ PAGE_PAD = 34
 
 # 拖动窗口时内容重排的延迟：小于这个间隔的连续 Configure 合并成一次
 RESIZE_SETTLE_MS = 130
+
+# 解冻后内容吸附到新尺寸的补间时长：0 就是瞬移，太长会显得拖沓
+THAW_MS = 150
 SIDEBAR_W = 208
 
 
@@ -1926,6 +1929,11 @@ class Onkoku(tk.Tk):
 
         self._freeze_state = {"frozen": False, "job": None, "last_size": (-1, -1)}
 
+        def restore_relative(host):
+            host.place_configure(
+                x=0, y=0, width="", height="", relwidth=1, relheight=1
+            )
+
         def thaw():
             state = self._freeze_state
 
@@ -1936,16 +1944,39 @@ class Onkoku(tk.Tk):
                     pass
                 state["job"] = None
 
+            cancel_after(self.main, "_thaw_anim")
+
             if not state["frozen"]:
                 return
 
             state["frozen"] = False
             host = self._pages.get(self.current_page)
 
-            if host is not None and host.winfo_ismapped():
+            if host is None or not host.winfo_ismapped():
+                return
+
+            start_w, start_h = host.winfo_width(), host.winfo_height()
+            target_w = max(1, self.main.winfo_width())
+            target_h = max(1, self.main.winfo_height())
+
+            # 只差几个像素就别动画了，白白多刷几帧
+            if abs(target_w - start_w) <= 6 and abs(target_h - start_h) <= 6:
+                restore_relative(host)
+                return
+
+            def frame(p):
+                place_w = max(1, int(start_w + (target_w - start_w) * p))
+                place_h = max(1, int(start_h + (target_h - start_h) * p))
                 host.place_configure(
-                    x=0, y=0, width="", height="", relwidth=1, relheight=1
+                    x=0, y=0, width=place_w, height=place_h,
+                    relwidth="", relheight="",
                 )
+
+                if p >= 0.999:
+                    # 落到像素尺寸后再切回相对布局，避免累积误差
+                    restore_relative(host)
+
+            run_tween(self.main, THAW_MS, frame, attr="_thaw_anim")
 
         def on_main_configure(event):
             state = self._freeze_state
@@ -1967,6 +1998,7 @@ class Onkoku(tk.Tk):
                 return
 
             if not state["frozen"]:
+                cancel_after(self.main, "_thaw_anim")
                 width, height = host.winfo_width(), host.winfo_height()
 
                 if width > 1 and height > 1:
@@ -3059,6 +3091,10 @@ class Onkoku(tk.Tk):
         card["progress"] = progress
         card["text"] = text
         card["state"] = state
+
+        # 一键流程跑在首页，但用户很可能切到子页面去看；
+        # 只写 state 不推控件的话，子页面进去之后进度条就定住不动了
+        self._push_progress(key, min(100.0, max(0.0, progress)), text)
 
     def _on_oneshot_line(self, line):
         if "=== 第 1 步：语音识别" in line:
@@ -4332,6 +4368,11 @@ class Onkoku(tk.Tk):
                 state["text"] = text
 
         # 进度只画在自己那个页面上：切到别的页面应该看到那一页自己的状态
+        self._push_progress(page, value, text)
+
+    def _push_progress(self, page, value, text=None):
+        """把某一页的进度推到控件上，但这页得是用户正在看的那页。"""
+
         if page != self.current_page:
             return
 
@@ -4349,9 +4390,19 @@ class Onkoku(tk.Tk):
 
     def _log(self, message, panel=None):
         page = self._job_page or self.current_page
-        state = self._page_state.get(page)
 
-        if state is not None:
+        # 一键出片的所有权在首页，但日志是给子页面看的：两条子流水线
+        # 都写一份，否则从首页跑完整片再切过去，日志区一片空白
+        pages = [page]
+        if page == "home":
+            pages += ["japanese", "translate"]
+
+        for target_page in pages:
+            state = self._page_state.get(target_page)
+
+            if state is None:
+                continue
+
             state["log"].append(message)
 
             # 长任务能刷几千行，留最近 2000 行足够回溯
@@ -4393,6 +4444,16 @@ class Onkoku(tk.Tk):
 
         if not state["log"] and state.get("hint"):
             state["log"].append(state["hint"])
+
+        # 视频是全局选一次、各页共用的，标签只在本页建过一次，
+        # 切页时得按当前选中的文件重画，否则子页永远写着「未选择视频文件」
+        if self._alive(self.video_name):
+            if self.selected_video is not None:
+                self.video_name.configure(text=self.selected_video.name, fg=TEXT)
+                if self._alive(self.video_meta):
+                    self.video_meta.configure(text=human_size(self.selected_video))
+            else:
+                self.video_name.configure(text="未选择视频文件", fg=TEXT_2)
 
         if self._alive(self.progress):
             self.progress.set(state["progress"])

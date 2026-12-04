@@ -776,3 +776,20 @@ Gemini 认可「冻结」思路，并确认原理：页面用 place(relwidth=1) 
 
 核对（匿名 API）：name=Onkoku 2.7.0，tag=v2.7.0，prerelease=false，
 附件 0.86 GB，下载链接 200。
+
+## 2026-12-04 子页面状态不同步 + 解冻加动画
+
+三个问题其实是一件事：一键出片的所有权在首页（`_job_page == "home"`），
+子页面只被动接收 `_set_card` 写进去的 state，不推控件。
+
+- **进度条不涨**：`_apply_progress` 只画 `_job_page` 那页；`_set_card` 只写 state。
+  抽了 `_push_progress(page, value, text)`，`_set_card` 里也调一次，当前看的页就活了。
+- **子页显示「未选择视频文件」**：`video_name` 不在 `_page_widgets` 里，切页不刷新。
+  改在 `_sync_page_state` 里按 `self.selected_video` 重画。
+- **子页日志空**：`_log` 只写 `_job_page` 的 state。首页直接跑的任务，日志镜像一份到
+  japanese / translate。
+- **解冻瞬移**：改成 `run_tween` 150ms 从冻结尺寸补到目标尺寸，落到像素后再切回
+  relwidth=1，避免累积误差。新一轮拖动会 `cancel_after(_thaw_anim)` 打断动画。
+
+实测：进度 0→42%、文字与百分比同步、日志镜像 True、拖动中 991 不动、
+解冻后 911 = main 宽且 relwidth 回到 1。
