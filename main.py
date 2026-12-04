@@ -192,7 +192,12 @@ def _report_offload():
     free = re.search(r"(\d+)\s*MiB free", text)
 
     if match is None:
-        print("没读到 GPU 卸载信息（可能整机跑在 CPU 上）")
+        print()
+        print("⚠ 没读到 GPU 卸载信息——这台机器很可能整机跑在 CPU 上。")
+        print("  CPU 翻译 7B 模型会比显卡慢 5~10 倍（一部电影几小时）。")
+        print("  如果本机有显卡，检查驱动（NVIDIA 需要 CUDA 版运行库，")
+        print("  Intel/AMD 需要 Vulkan 支持）。")
+        print()
         return
 
     done, total = int(match.group(1)), int(match.group(2))

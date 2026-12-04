@@ -3855,7 +3855,67 @@ class Onkoku(tk.Tk):
             reason = explain_failure(tail)
             self._ui(lambda: self._job_done(False, reason, ""))
 
+    def _merge_auto_glossary(self):
+        """把上一轮自动生成的词表填进「专名词表」输入框。
+
+        词表是模型猜的（アラサカ → 阿拉萨卡），猜得对不对只有用户知道。
+        不让他看见，就只能一直用错的译名；填进框里，他改成「荒坂」再重翻
+        一次就行，配置退出时还会存下来。
+        """
+
+        try:
+            import paths
+
+            path = paths.APP_DATA / "auto_glossary.txt"
+
+            if not path.exists():
+                return
+
+            lines = [
+                line.strip()
+                for line in path.read_text(encoding="utf-8").splitlines()
+                if "=" in line
+            ]
+            path.unlink()
+        except Exception:
+            return
+
+        if not lines:
+            return
+
+        current = self.prompt_var.get().strip()
+        pairs = [
+            item.strip()
+            for item in current.replace("，", "\n").splitlines()
+            if item.strip()
+        ]
+        known = {
+            pair.split("=", 1)[0].strip()
+            for pair in pairs
+            if "=" in pair
+        }
+
+        added = []
+
+        for line in lines:
+            key = line.split("=", 1)[0].strip()
+
+            if key and key not in known:
+                pairs.append(line)
+                known.add(key)
+                added.append(line)
+
+        if not added:
+            return
+
+        self.prompt_var.set("，".join(pairs))
+        self._log("本片自动生成的词表已填入「专名词表」，译名不对可以直接改：")
+        self._log("  " + "，".join(added))
+
     def _job_done(self, ok, message, detail="", cancelled=False):
+        if ok and not cancelled:
+            self._merge_auto_glossary()
+
         state = self._page_state.get(self._job_page or self.current_page)
 
         if state is not None:

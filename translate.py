@@ -448,6 +448,28 @@ def auto_glossary(blocks, min_count=2, limit=15):
     return "，".join(lines)
 
 
+def save_auto_glossary(pairs):
+    """把自动生成的词表落到文件，让界面能读出来展示。
+
+    词表是模型猜的（アラサカ → 阿拉萨卡），猜得对不对只有用户知道。
+    不落到界面上，用户就只能一直用错的译名。
+    """
+
+    if not pairs:
+        return False
+
+    try:
+        import paths
+
+        paths.APP_DATA.mkdir(parents=True, exist_ok=True)
+        (paths.APP_DATA / "auto_glossary.txt").write_text(
+            pairs.replace("，", "\n"), encoding="utf-8"
+        )
+        return True
+    except Exception:
+        return False
+
+
 def build_system_prompt():
     glossary = load_glossary()
 
@@ -455,6 +477,48 @@ def build_system_prompt():
         return BASE_SYSTEM_PROMPT + "\n" + glossary
 
     return BASE_SYSTEM_PROMPT
+
+
+_SPEED_SAMPLES = []
+_SPEED_WARNED = False
+
+# 本地 7B 正常能跑到 15~25 token/秒。跌破这个数基本只有一个原因：
+# 显存不够，模型被换页到内存里跑。不提示的话，用户只会觉得「这软件怎么这么慢」。
+SPEED_WARN_RATE = 5.0
+
+
+def _note_speed(started, result):
+    """记录生成速度，持续过慢时提示一次。"""
+
+    global _SPEED_WARNED
+
+    if _SPEED_WARNED:
+        return
+
+    usage = (result or {}).get("usage") or {}
+    tokens = usage.get("completion_tokens")
+    elapsed = time.time() - started
+
+    if not tokens or elapsed <= 0:
+        return
+
+    _SPEED_SAMPLES.append(tokens / elapsed)
+
+    if len(_SPEED_SAMPLES) < 20:
+        return
+
+    average = sum(_SPEED_SAMPLES) / len(_SPEED_SAMPLES)
+
+    if average >= SPEED_WARN_RATE:
+        return
+
+    _SPEED_WARNED = True
+    print()
+    print(f"⚠ 生成速度只有 {average:.1f} token/秒（正常 15~25），翻译会很慢。")
+    print("  多半是显存不够、模型在内存里跑。可以试试：")
+    print("  · 关掉占显存的程序（浏览器硬件加速、其他本地模型）")
+    print("  · 换成更小的模型（Q3 量化）")
+    print()
 
 
 def complete(prompt, max_tokens=256, clean=True, grammar=None,
@@ -515,6 +579,8 @@ def complete(prompt, max_tokens=256, clean=True, grammar=None,
 
     except Exception as e:
         raise RuntimeError(f"翻译 API 请求失败：{e}")
+
+    _note_speed(started, result)
 
     if os.environ.get("ONKOKU_DEBUG_TIME"):
         print(f"[TIME] {time.time() - started:.2f}s", flush=True)
@@ -1587,6 +1653,8 @@ def translate_srt(input_file):
         existing = os.environ.get("ONKOKU_WHISPER_PROMPT", "").strip()
         os.environ["ONKOKU_WHISPER_PROMPT"] = f"{existing}，{auto}" if existing else auto
         print(f"自动词表：{auto}")
+
+        save_auto_glossary(auto)
 
     # 断点续传：翻一条写一条，进程被杀 / 断电之后重跑能接着往下走
     existing = resume_prefix(blocks, output_file)
