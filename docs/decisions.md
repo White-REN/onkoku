@@ -884,3 +884,18 @@ Tk 能给的帧率上限约 11 FPS。已做的优化：
 对策：一次只要一个类，约 30 秒一轮，输出连续且缩进正确（Card 已验证 44 行）。
 
 配套：`tools/split_reply.py` 按 `<<<FILE: 路径>>>` 拆文件，并剥掉所有围栏行。
+
+## 2026-12-05 PySide6 骨架就位
+
+按「一次一个类」收齐了基础控件，`tools/build_widgets.py` 用 AST 从原始回复
+重新组装（比逐段追加可靠：不会有残行、重复 import）：
+
+- 控件：Card / Btn / Bar / StatusDot / NavItem（附 _DotIndicator、_lerp_color）
+- 外壳：MainWindow，sidebar 208、brand、四页 QStackedWidget、页头三行文字
+- `python -m qtui.window` 可直接跑
+
+截图核对：导航选中态（左侧 3px 强调条 + #1f1f1f 底 + 编号变 ACCENT）、
+三种按钮色、进度条 0~100 补间、状态点三色、页头层级，均与 Tk 版一致。
+
+工具链上的三个坑都记在 tools/ 的注释里：跨行 import 的分类、残留的
+"Python" 标签行、以及 Gemini 长文件分块导致的类体断裂（对策：一次只要一个类）。

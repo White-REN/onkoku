@@ -1,306 +1,504 @@
+"""Onkoku 的 PySide6 基础控件。
+
+每个控件用 paintEvent 自绘，保持和 Tk 版一致的圆角与配色。
+本文件只放可复用的视觉件，不放业务逻辑。
+"""
+
 from PySide6.QtCore import (
-QEasingCurve,
-QPropertyAnimation,
-QRectF,
-Qt,
-QTimer,
-Property,
+    Property,
+    QEasingCurve,
+    QPropertyAnimation,
+    QRect,
+    QRectF,
+    QTimer,
+    Qt,
+    Signal,
 )
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
-from PySide6.QtWidgets import (
-QHBoxLayout,
-QLabel,
-QPushButton,
-QVBoxLayout,
-QWidget,
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
+from qtui.theme import (
+    ACCENT,
+    DANGER,
+    LAYER,
+    LAYER_ALT,
+    RADIUS,
+    RADIUS_CTRL,
+    SIDEBAR,
+    STROKE,
+    TEXT,
+    TEXT_2,
+    TEXT_3,
+    TRACK,
+    font_mono,
+    font_ui,
 )
 
-from qtui.theme import (
-ACCENT,
-DANGER,
-LAYER,
-LAYER_ALT,
-RADIUS,
-RADIUS_CTRL,
-STROKE,
-TEXT,
-TEXT_2,
-TEXT_3,
-TRACK,
-font_mono,
-font_ui,
-)
 
 class Card(QWidget):
-"""圆角深色卡片容器，默认无描边，支持动态切换外框描边颜色。"""
+    """圆角深色卡片容器，默认无描边，支持动态切换外框描边颜色。"""
 
-def __init__(self, parent: QWidget | None = None):
-    super().__init__(parent)
-    self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
-    self._outline_color: QColor | None = None
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self._outline_color: QColor | None = None
 
-    self.body = QVBoxLayout(self)
-    self.body.setContentsMargins(4, 4, 4, 4)
-    self.body.setSpacing(0)
+        self.body = QVBoxLayout(self)
+        self.body.setContentsMargins(4, 4, 4, 4)
+        self.body.setSpacing(0)
 
-def set_outline(self, color: str | QColor | None) -> None:
-    if color is None or color == "":
-        self._outline_color = None
-    elif isinstance(color, QColor):
-        self._outline_color = color
-    else:
-        self._outline_color = QColor(color)
-    self.update()
+    def set_outline(self, color: str | QColor | None) -> None:
+        if color is None or color == "":
+            self._outline_color = None
+        elif isinstance(color, QColor):
+            self._outline_color = color
+        else:
+            self._outline_color = QColor(color)
+        self.update()
 
-def paintEvent(self, _event) -> None:
-    painter = QPainter(self)
-    painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    def paintEvent(self, _event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
 
-    rect = QRectF(self.rect())
-    if self._outline_color is not None and self._outline_color.isValid():
-        # 半像素内缩确保 1px 描边不被裁剪
-        rect = rect.adjusted(0.5, 0.5, -0.5, -0.5)
-        painter.setPen(QPen(self._outline_color, 1.0))
-    else:
-        painter.setPen(Qt.PenStyle.NoPen)
+        rect = QRectF(self.rect())
+        if self._outline_color is not None and self._outline_color.isValid():
+            rect = rect.adjusted(0.5, 0.5, -0.5, -0.5)
+            painter.setPen(QPen(self._outline_color, 1.0))
+        else:
+            painter.setPen(Qt.PenStyle.NoPen)
 
-    painter.setBrush(QColor(LAYER))
-    painter.drawRoundedRect(rect, RADIUS, RADIUS)
+        painter.setBrush(QColor(LAYER))
+        painter.drawRoundedRect(rect, RADIUS, RADIUS)
 
 
 class Btn(QPushButton):
-"""三种样式的自绘圆角按钮：accent / standard / subtle。"""
+    """三种样式的自绘圆角按钮：accent / standard / subtle。"""
 
-def __init__(
-    self,
-    text: str,
-    style: str = "standard",
-    height: int = 32,
-    padx: int = 14,
-    parent: QWidget | None = None,
-):
-    super().__init__(text, parent)
-    self._style_kind = style
-    self._state = "normal"
-    self._base_text = text
+    def __init__(
+        self,
+        text: str,
+        style: str = "standard",
+        height: int = 32,
+        padx: int = 14,
+        parent: QWidget | None = None,
+    ):
+        super().__init__(text, parent)
+        self._style_kind = style
+        self._state = "normal"
+        self._base_text = text
+        self._hovered = False
+        self._pressed = False
 
-    self.setFixedHeight(height)
-    self.setFont(font_ui(9))
-    self.setCursor(Qt.CursorShape.PointingHandCursor)
-
-    fm = self.fontMetrics()
-    min_w = fm.horizontalAdvance(text) + padx * 2
-    self.setMinimumWidth(max(height, min_w))
-
-    self._apply_style()
-
-def _apply_style(self) -> None:
-    is_disabled = self._state in ("disabled", "busy")
-
-    if self._style_kind == "accent":
-        bg = "#353c1b" if is_disabled else ACCENT
-        fg = TEXT_3 if is_disabled else "#0a0a0a"
-        hover_bg = bg if is_disabled else "#e9ffa6"
-        pressed_bg = bg if is_disabled else "#b6d94a"
-        border = "none"
-    elif self._style_kind == "subtle":
-        bg = "transparent"
-        fg = TEXT_3 if is_disabled else TEXT_2
-        hover_bg = "transparent" if is_disabled else LAYER_ALT
-        hover_fg = fg if is_disabled else TEXT
-        pressed_bg = "transparent" if is_disabled else "#252525"
-        border = "none"
-    else:  # standard
-        bg = LAYER if is_disabled else LAYER_ALT
-        fg = TEXT_3 if is_disabled else TEXT
-        hover_bg = bg if is_disabled else "#232323"
-        pressed_bg = bg if is_disabled else "#2b2b2b"
-        border = f"1px solid {STROKE}"
-
-    if self._style_kind == "subtle":
-        self.setStyleSheet(f"""
-            QPushButton {{
-                background-color: {bg};
-                color: {fg};
-                border: {border};
-                border-radius: {RADIUS_CTRL}px;
-                padding: 0px 14px;
-            }}
-            QPushButton:hover {{
-                background-color: {hover_bg};
-                color: {hover_fg};
-            }}
-            QPushButton:pressed {{
-                background-color: {pressed_bg};
-                color: {hover_fg};
-            }}
-        """)
-    else:
-        self.setStyleSheet(f"""
-            QPushButton {{
-                background-color: {bg};
-                color: {fg};
-                border: {border};
-                border-radius: {RADIUS_CTRL}px;
-                padding: 0px 14px;
-            }}
-            QPushButton:hover {{
-                background-color: {hover_bg};
-            }}
-            QPushButton:pressed {{
-                background-color: {pressed_bg};
-            }}
-        """)
-
-def set_state(self, state: str) -> None:
-    """设置按钮状态：'normal' | 'busy' | 'disabled'。"""
-    self._state = state
-    if state == "normal":
-        self.setEnabled(True)
+        self.setFixedHeight(height)
+        self.setFont(font_ui(9))
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-    else:
-        self.setEnabled(False)
-        self.setCursor(Qt.CursorShape.ArrowCursor)
-    self._apply_style()
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.setFlat(True)
+
+        self._update_min_width(text, padx, height)
+
+    def _update_min_width(self, text: str, padx: int = 14, height: int | None = None) -> None:
+        h = height if height is not None else self.height()
+        fm = self.fontMetrics()
+        self.setMinimumWidth(max(h, fm.horizontalAdvance(text) + padx * 2))
+
+    def setText(self, text: str) -> None:
+        self._base_text = text
+        if self._state != "busy":
+            super().setText(text)
+            self._update_min_width(text)
+            self.update()
+
+    def set_state(self, state: str) -> None:
+        self._state = state
+        self._pressed = False
+        if state == "normal":
+            super().setText(self._base_text)
+            self.setEnabled(True)
+            self.setCursor(Qt.CursorShape.PointingHandCursor)
+            self._update_min_width(self._base_text)
+        elif state == "busy":
+            busy_label = f"{self._base_text}…"
+            super().setText(busy_label)
+            self.setEnabled(False)
+            self.setCursor(Qt.CursorShape.ArrowCursor)
+            self._update_min_width(busy_label)
+        else:
+            super().setText(self._base_text)
+            self.setEnabled(False)
+            self.setCursor(Qt.CursorShape.ArrowCursor)
+            self._update_min_width(self._base_text)
+        self.update()
+
+    def enterEvent(self, event) -> None:
+        self._hovered = True
+        self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        self._hovered = False
+        self._pressed = False
+        self.update()
+        super().leaveEvent(event)
+
+    def mousePressEvent(self, event) -> None:
+        if event.button() == Qt.MouseButton.LeftButton and self.isEnabled():
+            self._pressed = True
+            self.update()
+        super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:
+        if self._pressed:
+            self._pressed = False
+            self.update()
+        super().mouseReleaseEvent(event)
+
+    def paintEvent(self, _event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+
+        is_disabled = self._state in ("disabled", "busy") or not self.isEnabled()
+        border_color: QColor | None = None
+
+        if self._style_kind == "accent":
+            if is_disabled:
+                bg = QColor("#353c1b")
+                fg = QColor(TEXT_3)
+            elif self._pressed:
+                bg = QColor("#b6d94a")
+                fg = QColor("#0a0a0a")
+            elif self._hovered:
+                bg = QColor("#e9ffa6")
+                fg = QColor("#0a0a0a")
+            else:
+                bg = QColor(ACCENT)
+                fg = QColor("#0a0a0a")
+        elif self._style_kind == "subtle":
+            if is_disabled:
+                bg = None
+                fg = QColor(TEXT_3)
+            elif self._pressed:
+                bg = QColor("#252525")
+                fg = QColor(TEXT)
+            elif self._hovered:
+                bg = QColor(LAYER_ALT)
+                fg = QColor(TEXT)
+            else:
+                bg = None
+                fg = QColor(TEXT_2)
+        else:  # standard
+            border_color = QColor(STROKE)
+            if is_disabled:
+                bg = QColor(LAYER)
+                fg = QColor(TEXT_3)
+            elif self._pressed:
+                bg = QColor("#2b2b2b")
+                fg = QColor(TEXT)
+            elif self._hovered:
+                bg = QColor("#232323")
+                fg = QColor(TEXT)
+            else:
+                bg = QColor(LAYER_ALT)
+                fg = QColor(TEXT)
+
+        rect = QRectF(self.rect())
+        if border_color is not None:
+            rect = rect.adjusted(0.5, 0.5, -0.5, -0.5)
+            painter.setPen(QPen(border_color, 1.0))
+        else:
+            painter.setPen(Qt.PenStyle.NoPen)
+
+        if bg is not None:
+            painter.setBrush(bg)
+            painter.drawRoundedRect(rect, RADIUS_CTRL, RADIUS_CTRL)
+        elif border_color is not None:
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawRoundedRect(rect, RADIUS_CTRL, RADIUS_CTRL)
+
+        painter.setFont(self.font())
+        painter.setPen(fg)
+        painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, self.text())
 
 
 class Bar(QWidget):
-"""圆头平滑补间进度条，0~100 范围，420ms 缓动过渡。"""
+    """圆头平滑补间进度条，0~100 范围，420ms 缓动过渡。"""
 
-def __init__(self, height: int = 4, parent: QWidget | None = None):
-    super().__init__(parent)
-    self.setFixedHeight(height)
-    self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
-    self._progress = 0.0
+    def __init__(self, height: int = 4, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setFixedHeight(height)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self._progress = 0.0
 
-    self._anim = QPropertyAnimation(self, b"progress", self)
-    self._anim.setDuration(420)
-    self._anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._anim = QPropertyAnimation(self, b"progress", self)
+        self._anim.setDuration(420)
+        self._anim.setEasingCurve(QEasingCurve.Type.OutCubic)
 
-def _get_progress(self) -> float:
-    return self._progress
+    def _get_progress(self) -> float:
+        return self._progress
 
-def _set_progress(self, val: float) -> None:
-    self._progress = max(0.0, min(100.0, float(val)))
-    self.update()
+    def _set_progress(self, val: float) -> None:
+        self._progress = max(0.0, min(100.0, float(val)))
+        self.update()
 
-progress = Property(float, _get_progress, _set_progress)
+    progress = Property(float, _get_progress, _set_progress)
 
-def set(self, value: float) -> None:
-    target = max(0.0, min(100.0, float(value)))
-    self._anim.stop()
-    self._anim.setStartValue(self._progress)
-    self._anim.setEndValue(target)
-    self._anim.start()
+    def set(self, value: float) -> None:
+        target = max(0.0, min(100.0, float(value)))
+        self._anim.stop()
+        self._anim.setStartValue(self._progress)
+        self._anim.setEndValue(target)
+        self._anim.start()
 
-def paintEvent(self, _event) -> None:
-    painter = QPainter(self)
-    painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-    painter.setPen(Qt.PenStyle.NoPen)
+    def paintEvent(self, _event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setPen(Qt.PenStyle.NoPen)
 
-    w = float(self.width())
-    h = float(self.height())
-    r = h / 2.0
+        w = float(self.width())
+        h = float(self.height())
+        r = h / 2.0
 
-    # 轨道
-    painter.setBrush(QColor(TRACK))
-    painter.drawRoundedRect(QRectF(0.0, 0.0, w, h), r, r)
+        painter.setBrush(QColor(TRACK))
+        painter.drawRoundedRect(QRectF(0.0, 0.0, w, h), r, r)
 
-    # 进度填充
-    if self._progress > 0.0 and w > 0.0:
-        fill_w = w * (self._progress / 100.0)
-        if fill_w < h:
-            # 极小进度时用胶囊裁剪保证两端圆头不畸变
-            path = QPainterPath()
-            path.addRoundedRect(QRectF(0.0, 0.0, w, h), r, r)
-            painter.setClipPath(path)
-            painter.setBrush(QColor(ACCENT))
-            painter.drawRect(QRectF(0.0, 0.0, fill_w, h))
-        else:
-            painter.setBrush(QColor(ACCENT))
-            painter.drawRoundedRect(QRectF(0.0, 0.0, fill_w, h), r, r)
+        if self._progress > 0.0 and w > 0.0:
+            fill_w = w * (self._progress / 100.0)
+            if fill_w < h:
+                path = QPainterPath()
+                path.addRoundedRect(QRectF(0.0, 0.0, w, h), r, r)
+                painter.setClipPath(path)
+                painter.setBrush(QColor(ACCENT))
+                painter.drawRect(QRectF(0.0, 0.0, fill_w, h))
+            else:
+                painter.setBrush(QColor(ACCENT))
+                painter.drawRoundedRect(QRectF(0.0, 0.0, fill_w, h), r, r)
 
 
 class _DotIndicator(QWidget):
-"""8px 状态圆点，支持透明度呼吸闪烁。"""
+    """8px 状态圆点，支持透明度闪烁。"""
 
-def __init__(self, parent: QWidget | None = None):
-    super().__init__(parent)
-    self.setFixedSize(8, 8)
-    self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
-    self._color = QColor(TEXT_3)
-    self._alpha = 1.0
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setFixedSize(8, 8)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self._color = QColor(TEXT_3)
+        self._alpha = 1.0
 
-def set_color(self, color: QColor) -> None:
-    self._color = color
-    self.update()
+    def set_color(self, color: QColor) -> None:
+        self._color = color
+        self.update()
 
-def set_alpha(self, alpha: float) -> None:
-    self._alpha = alpha
-    self.update()
+    def set_alpha(self, alpha: float) -> None:
+        self._alpha = alpha
+        self.update()
 
-def paintEvent(self, _event) -> None:
-    painter = QPainter(self)
-    painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-    painter.setPen(Qt.PenStyle.NoPen)
-    c = QColor(self._color)
-    c.setAlphaF(max(0.15, min(1.0, self._alpha)))
-    painter.setBrush(c)
-    painter.drawEllipse(QRectF(0.0, 0.0, 8.0, 8.0))
+    def paintEvent(self, _event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setPen(Qt.PenStyle.NoPen)
+        c = QColor(self._color)
+        c.setAlphaF(max(0.15, min(1.0, self._alpha)))
+        painter.setBrush(c)
+        painter.drawEllipse(QRectF(0.0, 0.0, 8.0, 8.0))
 
 
 class StatusDot(QWidget):
-"""底部引擎状态指示器：ready / running（620ms 闪烁）/ error。"""
+    """状态指示器：左侧 8px 圆点 + 右侧标签（font_mono 8 bold，间距 8px）。"""
 
-_STATE_MAP = {
-    "ready": (TEXT_3, "READY"),
-    "running": (ACCENT, "RUNNING"),
-    "error": (DANGER, "ERROR"),
-}
+    _STATE_MAP = {
+        "ready": (TEXT_3, "READY"),
+        "running": (ACCENT, "RUNNING"),
+        "done": (ACCENT, "DONE"),
+        "error": (DANGER, "ERROR"),
+    }
 
-def __init__(self, parent: QWidget | None = None):
-    super().__init__(parent)
-    self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
 
-    layout = QHBoxLayout(self)
-    layout.setContentsMargins(0, 0, 0, 0)
-    layout.setSpacing(8)
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(8)
 
-    self._dot = _DotIndicator(self)
-    self._label = QLabel("READY", self)
-    self._label.setFont(font_mono(8, bold=True))
-    self._label.setStyleSheet(f"color: {TEXT_3}; background: transparent;")
+        self._dot = _DotIndicator(self)
+        self._label = QLabel("READY", self)
+        self._label.setFont(font_mono(8, bold=True))
+        self._label.setStyleSheet(f"color: {TEXT_3}; background: transparent;")
 
-    layout.addWidget(self._dot, 0, Qt.AlignmentFlag.AlignVCenter)
-    layout.addWidget(self._label, 0, Qt.AlignmentFlag.AlignVCenter)
-    layout.addStretch(1)
+        layout.addWidget(self._dot, 0, Qt.AlignmentFlag.AlignVCenter)
+        layout.addWidget(self._label, 0, Qt.AlignmentFlag.AlignVCenter)
+        layout.addStretch(1)
 
-    self._blink_on = True
-    self._blink_timer = QTimer(self)
-    self._blink_timer.setInterval(310)  # 半周期 310ms，完整闪烁周期 620ms
-    self._blink_timer.timeout.connect(self._on_blink)
-
-    self.set("ready")
-
-def _on_blink(self) -> None:
-    self._blink_on = not self._blink_on
-    self._dot.set_alpha(1.0 if self._blink_on else 0.22)
-
-def set(self, state: str, text: str | None = None) -> None:
-    color_hex, default_text = self._STATE_MAP.get(state, (TEXT_3, state.upper()))
-    color = QColor(color_hex)
-    self._dot.set_color(color)
-    self._label.setText(text if text is not None else default_text)
-    self._label.setStyleSheet(f"color: {color_hex}; background: transparent;")
-
-    if state == "running":
         self._blink_on = True
-        self._dot.set_alpha(1.0)
-        if not self._blink_timer.isActive():
-            self._blink_timer.start()
-    else:
-        self._blink_timer.stop()
-        self._dot.set_alpha(1.0)
+        self._blink_timer = QTimer(self)
+        self._blink_timer.setInterval(620)
+        self._blink_timer.timeout.connect(self._on_blink)
+
+        self.set("ready")
+
+    def _on_blink(self) -> None:
+        self._blink_on = not self._blink_on
+        self._dot.set_alpha(1.0 if self._blink_on else 0.22)
+
+    def set(self, state: str, text: str | None = None) -> None:
+        color_hex, default_text = self._STATE_MAP.get(state, (TEXT_3, state.upper()))
+        self._dot.set_color(QColor(color_hex))
+        self._label.setText(text if text is not None else default_text)
+        self._label.setStyleSheet(f"color: {color_hex}; background: transparent;")
+
+        if state == "running":
+            self._blink_on = True
+            self._dot.set_alpha(1.0)
+            if not self._blink_timer.isActive():
+                self._blink_timer.start()
+        else:
+            self._blink_timer.stop()
+            self._dot.set_alpha(1.0)
 
 
-<<>>
+def _lerp_color(c1: QColor, c2: QColor, t: float) -> QColor:
+    t = max(0.0, min(1.0, t))
+    return QColor(
+        int(c1.red() + (c2.red() - c1.red()) * t),
+        int(c1.green() + (c2.green() - c1.green()) * t),
+        int(c1.blue() + (c2.blue() - c1.blue()) * t),
+    )
+
+
+class NavItem(QWidget):
+    """侧边栏导航项。"""
+
+    clicked = Signal()
+
+    def __init__(self, code: str, title: str, parent: QWidget | None = None):
+        super().__init__(parent)
+        self._code = code
+        self._title = title
+        self._active = False
+        self._hovered = False
+
+        self._bar_h = 0.0
+        self._hover_t = 0.0
+        self._select_t = 0.0
+
+        self.setFixedHeight(40)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+
+        self._c_sidebar = QColor(SIDEBAR)
+        self._c_layer_alt = QColor(LAYER_ALT)
+        self._c_hover = _lerp_color(self._c_sidebar, self._c_layer_alt, 0.5)
+
+        self._bar_anim = QPropertyAnimation(self, b"bar_height", self)
+        self._bar_anim.setDuration(300)
+        self._bar_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+
+        self._select_anim = QPropertyAnimation(self, b"select_progress", self)
+        self._select_anim.setDuration(300)
+        self._select_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+
+        self._hover_anim = QPropertyAnimation(self, b"hover_progress", self)
+        self._hover_anim.setDuration(200)
+        self._hover_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+
+    def _get_bar_h(self) -> float:
+        return self._bar_h
+
+    def _set_bar_h(self, val: float) -> None:
+        self._bar_h = val
+        self.update()
+
+    bar_height = Property(float, _get_bar_h, _set_bar_h)
+
+    def _get_select_t(self) -> float:
+        return self._select_t
+
+    def _set_select_t(self, val: float) -> None:
+        self._select_t = val
+        self.update()
+
+    select_progress = Property(float, _get_select_t, _set_select_t)
+
+    def _get_hover_t(self) -> float:
+        return self._hover_t
+
+    def _set_hover_t(self, val: float) -> None:
+        self._hover_t = val
+        self.update()
+
+    hover_progress = Property(float, _get_hover_t, _set_hover_t)
+
+    def set_active(self, active: bool) -> None:
+        if self._active == active:
+            return
+        self._active = active
+
+        target_bar = 22.0 if active else 0.0
+        target_sel = 1.0 if active else 0.0
+
+        self._bar_anim.stop()
+        self._select_anim.stop()
+
+        self._bar_anim.setStartValue(self._bar_h)
+        self._bar_anim.setEndValue(target_bar)
+        self._bar_anim.start()
+
+        self._select_anim.setStartValue(self._select_t)
+        self._select_anim.setEndValue(target_sel)
+        self._select_anim.start()
+
+    def enterEvent(self, event) -> None:
+        self._hovered = True
+        self._hover_anim.stop()
+        self._hover_anim.setStartValue(self._hover_t)
+        self._hover_anim.setEndValue(1.0)
+        self._hover_anim.start()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        self._hovered = False
+        self._hover_anim.stop()
+        self._hover_anim.setStartValue(self._hover_t)
+        self._hover_anim.setEndValue(0.0)
+        self._hover_anim.start()
+        super().leaveEvent(event)
+
+    def mousePressEvent(self, event) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.clicked.emit()
+        super().mousePressEvent(event)
+
+    def paintEvent(self, _event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+
+        w = float(self.width())
+        h = float(self.height())
+
+        base_bg = _lerp_color(self._c_sidebar, self._c_hover, self._hover_t)
+        bg = _lerp_color(base_bg, self._c_layer_alt, self._select_t)
+
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(bg)
+        painter.drawRoundedRect(QRectF(0.0, 0.0, w, h), 6.0, 6.0)
+
+        if self._bar_h > 0.2:
+            bar_y = (h - self._bar_h) / 2.0
+            painter.setBrush(QColor(ACCENT))
+            painter.drawRoundedRect(QRectF(0.0, bar_y, 3.0, self._bar_h), 1.5, 1.5)
+
+        code_color = _lerp_color(QColor(TEXT_3), QColor(ACCENT), self._select_t)
+        painter.setFont(font_mono(8, bold=True))
+        painter.setPen(code_color)
+        painter.drawText(
+            QRect(18, 0, 30, int(h)),
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+            self._code,
+        )
+
+        title_color = _lerp_color(QColor(TEXT_2), QColor(TEXT), self._select_t)
+        painter.setFont(font_ui(10))
+        painter.setPen(title_color)
+        painter.drawText(
+            QRect(48, 0, int(w) - 56, int(h)),
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+            self._title,
+        )
