@@ -397,6 +397,9 @@ class Card(tk.Frame):
         self.body = tk.Frame(self, bg=fill)
         self.body.pack(fill="both", expand=True, padx=padx, pady=pady)
 
+        self._outline_item = None
+        self._fill_item = None
+
         self.bind("<Configure>", self._redraw)
 
     def _redraw(self, _event=None):
@@ -411,17 +414,32 @@ class Card(tk.Frame):
         if width <= 2 or height <= 2:
             return
 
-        # 尺寸没变就不重画：每张卡都是 delete("all") + 重建圆角矩形，
-        # 拉伸时 8 张卡一起重建，光这一步就很可观
+        # 尺寸没变就不重画
         if getattr(self, "_drawn_size", None) == (width, height):
             return
 
         self._drawn_size = (width, height)
 
-        self.canvas.delete("card")
-        round_rect(
-            self.canvas, 0, 0, width, height,
-            self.radius, fill=self.fill, outline=self.outline, width=1, tags="card",
+        # 拉伸时每张卡都 delete + 重建两个多边形（每个近百个坐标点），
+        # 8 张卡一起做就是大头。改成图元复用、只更新坐标。
+        outer = round_rect_points(0, 0, width, height, self.radius)
+        inner = round_rect_points(1, 1, width - 1, height - 1, max(0.0, self.radius - 1))
+
+        if self._outline_item is None:
+            if self.outline:
+                self._outline_item = self.canvas.create_polygon(
+                    outer, fill=self.outline, outline="", tags="card"
+                )
+            self._fill_item = self.canvas.create_polygon(
+                inner if self.outline else outer,
+                fill=self.fill, outline="", tags="card",
+            )
+            return
+
+        if self._outline_item is not None:
+            self.canvas.coords(self._outline_item, *outer)
+        self.canvas.coords(
+            self._fill_item, *(inner if self.outline else outer)
         )
 
     def set_outline(self, color):
@@ -429,6 +447,9 @@ class Card(tk.Frame):
             return
         self.outline = color
         self._drawn_size = None
+        self.canvas.delete("card")
+        self._outline_item = None
+        self._fill_item = None
         self._redraw()
 
 
@@ -1953,6 +1974,8 @@ class Onkoku(tk.Tk):
             "last_apply": 0.0,
             "pending": None,
             "settle": None,
+            "busy": False,
+            "applied": None,
         }
 
         def restore_relative(host):
@@ -1969,12 +1992,32 @@ class Onkoku(tk.Tk):
             if host is None or not host.winfo_ismapped() or state["pending"] is None:
                 return
 
+            if state["busy"]:
+                # 上一帧还没排完。再来一次只会把几何变更堆起来，
+                # 内容就变成「落后一段、然后成批追赶」——看着就是一顿一顿的
+                return
+
             width, height = state["pending"]
+            state["busy"] = True
+            state["applied"] = state["pending"]
+            state["last_apply"] = time.perf_counter()
+
             host.place_configure(
                 x=0, y=0, width=max(1, width), height=max(1, height),
                 relwidth="", relheight="",
             )
-            state["last_apply"] = time.perf_counter()
+
+            def release():
+                # 排完这一帧再放开，并且如果期间尺寸又变了，立刻跟上最新值
+                state["busy"] = False
+
+                if state["pending"] != state["applied"] and state["frozen"]:
+                    apply_size()
+
+            try:
+                self.main.after_idle(release)
+            except tk.TclError:
+                state["busy"] = False
 
         def thaw():
             state = self._freeze_state
@@ -2035,12 +2078,16 @@ class Onkoku(tk.Tk):
             # Leading + interval 节流：第一下立刻跟，之后最快 65ms 一次
             elapsed = (time.perf_counter() - state["last_apply"]) * 1000
 
-            if elapsed >= RESIZE_THROTTLE_MS:
-                apply_size()
-            elif state["job"] is None:
-                state["job"] = self.main.after(
-                    int(RESIZE_THROTTLE_MS - elapsed) + 1, apply_size
-                )
+            # 空闲就立刻跟上最新尺寸；忙就等 release 里自动接上
+            if not state["busy"]:
+                if state["job"] is not None:
+                    try:
+                        self.main.after_cancel(state["job"])
+                    except tk.TclError:
+                        pass
+                    state["job"] = None
+
+                self.main.after_idle(apply_size)
 
             if state["settle"] is not None:
                 try:
@@ -2322,10 +2369,10 @@ class Onkoku(tk.Tk):
             width, height = max(1, event.width), max(1, event.height)
             state["pending"] = (width, height)
 
-            # 内容整棵藏起来那套已经去掉：全局冻结（_init_resize_freeze）在
-            # 更外层就挡住了重排，这里只管把宽度攒到停顿后应用
+            # 外层已经按 65ms 一档在节流了，这里再攒就变成「拖动时内容不动、
+            # 停手才跳过去」。直接跟着外层走，宽度一变就重排。
             cancel_job("job")
-            state["job"] = canvas.after(RESIZE_SETTLE_MS, apply_size)
+            apply_size()
 
         def apply_size():
             state["job"] = None
