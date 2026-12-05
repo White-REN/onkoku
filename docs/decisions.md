@@ -1119,3 +1119,16 @@ Tk 能给的帧率上限约 11 FPS。已做的优化：
   `from qtui.settings import ...` 自己导自己也提到了顶部，造成循环导入 → 删掉
 
 顺带：分段器原本拉满整行，改固定 260 宽。
+
+## 2026-12-05 第二次构建安装（含 logo / 状态卡 / 绿点 / API 互换）
+
+- 构建 5 分 31 秒，产出 Onkoku-2.7.0-Setup.exe 907 MB
+- 静默安装退出码 0，exe 时间 18:04，安装包 18:09
+- 启动验证：标题 Onkoku、Qt6Core/Widgets/Gui、Tcl 0、内存 82 MB
+
+资源核对：logo.png 在 `_internal\assets\logo.png`（PyInstaller 的 datas 落点），
+`_resolve_asset` 在 frozen 下用 `sys._MEIPASS` 拼接，指向 `_internal`，
+实测可加载且图标尺寸 32x32 —— 任务栏/窗口图标有图可用。
+
+中间闹了个乌龙：先按 `Programs\Onkoku\assets\logo.png` 查，报 False，
+其实资源在 `_internal` 下。打包后所有 datas 都进 `_internal`，别按开发目录找。
