@@ -75,6 +75,8 @@ def wire_settings_page(page) -> None:
         refresh_models(card)
         wire_download(card, on_done=lambda: refresh_models(card))
 
+    _wire_api(page)
+
     _probe_hardware(page)
 
 
@@ -125,6 +127,7 @@ def _wire_engine(page) -> None:
     def on_changed(value: int) -> None:
         config.update("translation", engine="api" if value == 1 else "local")
         _refresh_note(card)
+        refresh_api_visibility(page)
 
     card.segmented.changed.connect(on_changed)
     _refresh_note(card)
@@ -271,3 +274,64 @@ def _probe_hardware(page) -> None:
 
     probe.ready.connect(fill)
     probe.start()
+
+
+# ------------------------------------------------------------
+# API 引擎的三个输入框：只在 engine == "api" 时出现
+# ------------------------------------------------------------
+
+def _wire_api(page) -> None:
+    card = getattr(page, "model", None)
+
+    if card is None:
+        return
+
+    try:
+        from qtui.settings import build_api_card
+
+        host = card.parentWidget()
+        api = build_api_card(host)
+    except Exception as error:
+        print("[settings] API 卡未接入:", error)
+        return
+
+    layout = host.layout()
+
+    if layout is not None:
+        layout.insertWidget(layout.indexOf(card) + 1, api)
+
+    page.api_card = api
+
+    values = config.read().get("translation", {})
+    api.url_edit.setText(values.get("api_url", ""))
+    api.key_edit.setText(values.get("api_key", ""))
+    api.model_edit.setText(values.get("api_model", ""))
+
+    timer = QTimer(page)
+    timer.setSingleShot(True)
+    timer.setInterval(500)
+
+    def flush() -> None:
+        config.update(
+            "translation",
+            api_url=api.url_edit.text().strip(),
+            api_key=api.key_edit.text().strip(),
+            api_model=api.model_edit.text().strip(),
+        )
+
+    timer.timeout.connect(flush)
+
+    for edit in (api.url_edit, api.key_edit, api.model_edit):
+        edit.textChanged.connect(lambda _text: timer.start())
+
+    api.setVisible(config.read().get("translation", {}).get("engine") == "api")
+
+
+def refresh_api_visibility(page) -> None:
+    api = getattr(page, "api_card", None)
+
+    if api is None:
+        return
+
+    engine = config.read().get("translation", {}).get("engine", "local")
+    api.setVisible(engine == "api")

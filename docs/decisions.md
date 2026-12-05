@@ -1068,3 +1068,17 @@ Tk 能给的帧率上限约 11 FPS。已做的优化：
 
 另一处：`Chip` 只有 `set_text` 没有 `text`，探测结果回填时 AttributeError；
 给它补了只读 `text()`。
+
+## 2026-12-05 API 引擎配置卡
+
+- `qtui/settings.py` 加 `build_api_card`：接口地址 / 密钥（密码回显）/ 模型名
+- `qtui/settings_data.py` 加 `_wire_api`：插到 MODEL 卡下方，
+  启动按 `translation.api_*` 回填，改动 500ms 防抖落盘，
+  显隐跟随 `translation.engine`
+
+一个测试注意点：`Segmented.set_index(index, emit=False)` 默认不发 `changed`
+（防初始化时把配置写回去），所以测试要传 `emit=True` 才等于用户点击。
+第一次测试就是用默认参数，看到「切到 API 后可见 False / 配置没变」，
+差点以为是接线错了。
+
+验证：初值回填 → 切 API 显示 → 三个输入框落盘 → 切回隐藏，全部通过。

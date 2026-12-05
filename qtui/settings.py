@@ -383,3 +383,81 @@ class SettingsPage(QWidget):
             setattr(self, attr_name, card)
 
         root.addStretch(1)
+
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QSizePolicy,
+    QWidget,
+)
+
+from qtui.theme import (
+    ACCENT,
+    LAYER_ALT,
+    RADIUS_CTRL,
+    TEXT,
+    TEXT_3,
+    font_ui,
+)
+from qtui.widgets import Card
+
+def build_api_card(parent: QWidget | None = None) -> Card:
+    """构建远程 API 翻译参数配置卡片，并将输入框引用挂载到返回实例上。"""
+    card = Card(parent)
+    card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+    card.body.setContentsMargins(14, 12, 14, 12)
+    card.body.setSpacing(0)
+
+    input_qss = f"""
+        QLineEdit {{
+            background-color: {LAYER_ALT};
+            color: {TEXT};
+            border: none;
+            border-radius: {RADIUS_CTRL}px;
+            padding: 0px 10px;
+            selection-background-color: {ACCENT};
+            selection-color: #0a0a0a;
+        }}
+    """
+
+    def _make_row(label_text: str, placeholder: str, password: bool = False) -> QLineEdit:
+        row = QHBoxLayout()
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(10)
+
+        lbl = QLabel(label_text, card)
+        lbl.setFixedWidth(68)
+        lbl.setFont(font_ui(9))
+        lbl.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        lbl.setStyleSheet(f"color: {TEXT_3}; background: transparent;")
+        row.addWidget(lbl, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        edit = QLineEdit(card)
+        edit.setFixedHeight(30)
+        edit.setFont(font_ui(9))
+        edit.setPlaceholderText(placeholder)
+        edit.setStyleSheet(input_qss)
+        edit.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        if password:
+            edit.setEchoMode(QLineEdit.EchoMode.Password)
+        row.addWidget(edit, 1, Qt.AlignmentFlag.AlignVCenter)
+
+        card.body.addLayout(row)
+        return edit
+
+    card.url_edit = _make_row("接口地址", "http://127.0.0.1:8080/v1/chat/completions")
+    card.body.addSpacing(10)
+    card.key_edit = _make_row("密钥", "sk-...", password=True)
+    card.body.addSpacing(10)
+    card.model_edit = _make_row("模型名", "gpt-4o-mini")
+
+    card.body.addSpacing(8)
+    hint = QLabel("走 OpenAI 兼容协议，地址填到 /v1/chat/completions 为止", card)
+    hint.setFont(font_ui(8))
+    hint.setStyleSheet(f"color: {TEXT_3}; background: transparent;")
+    card.body.addWidget(hint)
+
+    return card
