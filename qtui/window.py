@@ -9,7 +9,6 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QMainWindow,
-    QStackedWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -28,6 +27,7 @@ from qtui.theme import (
     font_mono,
     font_ui,
 )
+from qtui.anim import AnimatedStack
 from qtui.widgets import NavItem, StatusDot
 
 def app_icon():
@@ -170,7 +170,7 @@ class MainWindow(QMainWindow):
         self.pages: dict[str, object] = {}
         self._nav_items: dict[str, NavItem] = {}
 
-        self.stack = QStackedWidget(central)
+        self.stack = AnimatedStack(central)
         self.stack.setStyleSheet(f"background-color: {BG};")
 
         for key, code, title, eyebrow, desc in page_specs:
@@ -401,7 +401,7 @@ class MainWindow(QMainWindow):
         self.current_page = key
         for k, item in self._nav_items.items():
             item.set_active(k == key)
-        self.stack.setCurrentIndex(self._page_keys.index(key))
+        self.stack.slide_to(self._page_keys.index(key))
 
 def main() -> None:
     app = QApplication(sys.argv)
