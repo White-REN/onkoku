@@ -593,3 +593,147 @@ class Tile(QWidget):
         painter.setFont(self.font())
         painter.setPen(QColor(ACCENT))
         painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, self._text)
+
+
+def _lerp_color(c1: QColor, c2: QColor, t: float) -> QColor:
+    t = max(0.0, min(1.0, t))
+    return QColor(
+        int(c1.red() + (c2.red() - c1.red()) * t),
+        int(c1.green() + (c2.green() - c1.green()) * t),
+        int(c1.blue() + (c2.blue() - c1.blue()) * t),
+    )
+
+class Segmented(QWidget):
+    """胶囊形分段选择器，等宽选项，选中胶囊带 160ms 平滑滑动补间。"""
+
+    changed = Signal(int)
+
+    def __init__(
+        self,
+        options: list[str],
+        index: int = 0,
+        parent: QWidget | None = None,
+    ):
+        super().__init__(parent)
+        self._options = list(options) if options else [""]
+        count = len(self._options)
+        self._index = max(0, min(count - 1, index))
+        self._pos = float(self._index)
+        self._hover_idx = -1
+
+        self.setFixedHeight(30)
+        self.setFont(font_ui(9))
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setMouseTracking(True)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
+
+        fm = self.fontMetrics()
+        max_text_w = max((fm.horizontalAdvance(opt) for opt in self._options), default=24)
+        item_w = max(44, max_text_w + 24)
+        self.setMinimumWidth(item_w * count + 4)
+
+        self._anim = QPropertyAnimation(self, b"slider_pos", self)
+        self._anim.setDuration(160)
+        self._anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+
+    def _get_slider_pos(self) -> float:
+        return self._pos
+
+    def _set_slider_pos(self, val: float) -> None:
+        self._pos = float(val)
+        self.update()
+
+    slider_pos = Property(float, _get_slider_pos, _set_slider_pos)
+
+    def index(self) -> int:
+        return self._index
+
+    def set_index(self, index: int, emit: bool = False) -> None:
+        count = len(self._options)
+        target = max(0, min(count - 1, index))
+        changed = target != self._index
+        self._index = target
+
+        self._anim.stop()
+        self._anim.setStartValue(self._pos)
+        self._anim.setEndValue(float(target))
+        self._anim.start()
+
+        if emit and changed:
+            self.changed.emit(target)
+
+    def _hit_index(self, x: float) -> int:
+        count = len(self._options)
+        inner_w = max(1.0, float(self.width()) - 4.0)
+        rel_x = max(0.0, min(inner_w - 0.001, x - 2.0))
+        return int(rel_x / (inner_w / count))
+
+    def mouseMoveEvent(self, event) -> None:
+        idx = self._hit_index(event.position().x())
+        if idx != self._hover_idx:
+            self._hover_idx = idx
+            self.update()
+        super().mouseMoveEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        if self._hover_idx != -1:
+            self._hover_idx = -1
+            self.update()
+        super().leaveEvent(event)
+
+    def mousePressEvent(self, event) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            idx = self._hit_index(event.position().x())
+            if idx != self._index:
+                self.set_index(idx, emit=True)
+        super().mousePressEvent(event)
+
+    def paintEvent(self, _event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+
+        w = float(self.width())
+        h = float(self.height())
+        r = h / 2.0
+
+        # 外轨道背景与 1px STROKE 描边
+        outer_rect = QRectF(0.5, 0.5, w - 1.0, h - 1.0)
+        painter.setPen(QPen(QColor(STROKE), 1.0))
+        painter.setBrush(QColor(LAYER_ALT))
+        painter.drawRoundedRect(outer_rect, r, r)
+
+        count = len(self._options)
+        inner_x = 2.0
+        inner_y = 2.0
+        inner_w = max(1.0, w - 4.0)
+        inner_h = max(1.0, h - 4.0)
+        item_w = inner_w / count
+        pill_r = inner_h / 2.0
+
+        # 选中项胶囊滑块（背景 STROKE）
+        pill_x = inner_x + self._pos * item_w
+        pill_rect = QRectF(pill_x, inner_y, item_w, inner_h)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(STROKE))
+        painter.drawRoundedRect(pill_rect, pill_r, pill_r)
+
+        # 绘制选项文字
+        painter.setFont(self.font())
+        c_active = QColor(TEXT)
+        c_hover = QColor(TEXT_2)
+        c_normal = QColor(TEXT_3)
+
+        for i, label in enumerate(self._options):
+            dist = abs(self._pos - i)
+            if dist < 1.0:
+                base = c_hover if i == self._hover_idx else c_normal
+                fg = _lerp_color(base, c_active, 1.0 - dist)
+            elif i == self._hover_idx:
+                fg = c_hover
+            else:
+                fg = c_normal
+
+            painter.setPen(fg)
+            cell_rect = QRectF(inner_x + i * item_w, 0.0, item_w, h)
+            painter.drawText(cell_rect, Qt.AlignmentFlag.AlignCenter, label)

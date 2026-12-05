@@ -914,3 +914,16 @@ Tk 能给的帧率上限约 11 FPS。已做的优化：
    最小高度 300，剩余空间用 addStretch 吃掉（和 Tk 版一致）
 
 截图核对：页头三层文字、横幅进度条 46%、两卡小节对齐、页脚版权/引擎信息。
+
+## 2026-12-05 设置页迁完
+
+- `qtui/widgets.py` 补 `Segmented`（胶囊分段器，160ms 补间）
+- `qtui/settings.py` 384 行：build_hardware_card / build_model_card /
+  build_glossary_card / SettingsPage
+
+手改一处：硬件卡键列宽 `setFixedWidth(40)` 装不下 FFMPEG，被裁成 "FFMPE▮"，
+改成 68。这类「按字符数拍的固定宽度」在多语言/等宽字下最容易翻车，后续页面
+尽量改用 `sizeHint` 或最小宽度。
+
+截图核对：三段（HARDWARE/MODEL/GLOSSARY）、键值行、运行库 OK 标记、
+分段器选中态、模型两行（就绪 / 下载）、总占用 + 打开目录、译名输入框占位。
