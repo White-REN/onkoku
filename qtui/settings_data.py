@@ -16,6 +16,7 @@ from PySide6.QtCore import QObject, QTimer, Signal
 import models_setup
 import paths
 from qtui import config
+from qtui.theme import ACCENT, TEXT, TEXT_2, TEXT_3
 
 
 class HardwareProbe(QObject):
@@ -68,14 +69,12 @@ def wire_settings_page(page) -> None:
     """把设置页接到真实数据上。"""
     _wire_glossary(page)
     _wire_engine(page)
+
     card = getattr(page, "model", None)
 
     if card is not None and hasattr(card, "model_rows"):
-        # 先按真实文件刷一次，再接下载（下载完同样刷新）
         refresh_models(card)
-        wire_download(card, on_done=lambda: refresh_models(card))
-
-    _wire_api(page)
+        wire_download(card)
 
     _probe_hardware(page)
 
@@ -108,11 +107,8 @@ def _wire_glossary(page) -> None:
 
 
 # ------------------------------------------------------------
-# 翻译引擎分段器
+# 翻译引擎：分段器切换整块主体（模型列表 ⇄ API 配置）
 # ------------------------------------------------------------
-
-ENGINES = ("本地模型", "API")
-
 
 def _wire_engine(page) -> None:
     card = getattr(page, "model", None)
@@ -122,48 +118,54 @@ def _wire_engine(page) -> None:
 
     engine = config.read().get("translation", {}).get("engine", "local")
     index = 1 if engine == "api" else 0
+
+    # 恢复选中状态时不要触发 changed，否则会把配置再写一遍
     card.segmented.set_index(index)
+    card.set_engine(engine)
+    _wire_api_fields(card)
 
     def on_changed(value: int) -> None:
-        config.update("translation", engine="api" if value == 1 else "local")
-        _refresh_note(card)
-        refresh_api_visibility(page)
+        target = "api" if value == 1 else "local"
+        config.update("translation", engine=target)
+        card.set_engine(target)
 
     card.segmented.changed.connect(on_changed)
-    _refresh_note(card)
 
 
-def _refresh_note(card) -> None:
-    engine = config.read().get("translation", {}).get("engine", "local")
-
-    if engine == "api":
-        note = "API · 远程调用"
-    else:
-        note = "本地 GGUF · 离线"
-
-    if hasattr(card, "engine_note"):
-        card.engine_note.setText(note)
-
-
-# ------------------------------------------------------------
-# 模型列表：按真实文件填，缺的显示下载
-# ------------------------------------------------------------
-
-def _wire_models(page) -> None:
-    card = getattr(page, "model", None)
-
-    if card is None or not hasattr(card, "model_rows"):
+def _wire_api_fields(card) -> None:
+    """API 三行的回填与防抖落盘。"""
+    if not hasattr(card, "url_edit"):
         return
 
-    refresh_models(card)
+    values = config.read().get("translation", {})
+    card.url_edit.setText(values.get("api_url", ""))
+    card.key_edit.setText(values.get("api_key", ""))
+    card.model_edit.setText(values.get("api_model", ""))
 
+    timer = QTimer(card)
+    timer.setSingleShot(True)
+    timer.setInterval(500)
+
+    def flush() -> None:
+        config.update(
+            "translation",
+            api_url=card.url_edit.text().strip(),
+            api_key=card.key_edit.text().strip(),
+            api_model=card.model_edit.text().strip(),
+        )
+
+    timer.timeout.connect(flush)
+
+    for edit in (card.url_edit, card.key_edit, card.model_edit):
+        edit.textChanged.connect(lambda _text: timer.start())
+
+
+# ------------------------------------------------------------
+# 模型列表：按真实文件填，缺的显示下载；点整行即选中
+# ------------------------------------------------------------
 
 def refresh_models(card) -> None:
-    """按目录里的实际文件刷新模型行。
-
-    行是固定的两行，没有绑定具体文件名，所以按「已装列表 / 可下载列表」
-    的顺位填。装了更少就显示未下载 + 下载按钮。
-    """
+    """按目录里的实际文件刷新模型行，并标出当前选中的那个。"""
     installed = models_setup.installed_models()
 
     sizes = {}
@@ -173,32 +175,54 @@ def refresh_models(card) -> None:
     except Exception:
         pass
 
+    active = config.read().get("translation", {}).get("model", "")
     pending = models_setup.downloadable()
+    files = []
 
     for index, row in enumerate(card.model_rows):
         if index < len(installed):
             name = installed[index]
+            files.append(name)
             row["detail"].setText("%s · %s" % (name, human_size(sizes.get(name, 0))))
             row["status"].setText("就绪")
             row["status"].setVisible(True)
             row["button"].setVisible(False)
             row["target"] = None
+            row["file"] = name
         else:
             item = pending[index - len(installed)] if index - len(installed) < len(pending) else None
+            files.append("")
             row["detail"].setText(item.get("name", "未下载") if item else "未下载")
             row["status"].setVisible(False)
             row["button"].setVisible(item is not None)
             row["target"] = item
+            row["file"] = ""
+
+    # 配置里没记模型名，或记的那个已经不在目录里，就默认选第一个已装的
+    if (not active or active not in files) and files and files[0]:
+        active = files[0]
+        config.update("translation", model=active)
+
+    for row in card.model_rows:
+        selected = bool(row.get("file")) and row["file"] == active
+        mark = row.get("mark")
+
+        if mark is not None:
+            mark.setText("●" if selected else "○")
+            mark.setStyleSheet(
+                "color: %s; background: transparent;" % (ACCENT if selected else TEXT_3)
+            )
+
+        row["name"].setStyleSheet(
+            "color: %s; background: transparent;" % (TEXT if selected else TEXT_2)
+        )
 
     if hasattr(card, "total_label"):
         card.total_label.setText("模型总占用   %s" % human_size(sum(sizes.values())))
 
 
-def wire_download(card, on_done=None) -> None:
-    """把每行的「下载」按钮接到 models_setup.download。
-
-    下载过程写进该行的状态文字（百分比），完成后回调 on_done 刷新列表。
-    """
+def wire_download(card) -> None:
+    """接下载按钮与整行选中。"""
     for row in card.model_rows:
         button = row["button"]
         row.setdefault("target", None)
@@ -211,30 +235,42 @@ def wire_download(card, on_done=None) -> None:
 
             button.set_state("busy")
             row["status"].setVisible(True)
+            row["status"].setText("0%")
 
             def progress(percent, done, total) -> None:
                 row["status"].setText("%d%%" % round(percent * 100))
 
             def work() -> None:
-                ok = False
-
                 try:
                     models_setup.download(item, on_progress=progress)
-                    ok = True
-                except Exception as error:
+                except Exception:
                     row["status"].setText("失败")
-
-                if ok:
-                    row["status"].setText("就绪")
+                    button.set_state("normal")
+                    return
 
                 button.set_state("normal")
-
-                if on_done is not None:
-                    on_done()
+                refresh_models(card)
 
             threading.Thread(target=work, daemon=True).start()
 
         button.clicked.connect(handler)
+
+    def on_selected(index: int) -> None:
+        rows = card.model_rows
+
+        if not (0 <= index < len(rows)):
+            return
+
+        name = rows[index].get("file")
+
+        if not name:
+            return
+
+        config.update("translation", model=name)
+        refresh_models(card)
+
+    if hasattr(card, "model_selected"):
+        card.model_selected.connect(on_selected)
 
 
 # ------------------------------------------------------------
@@ -274,64 +310,3 @@ def _probe_hardware(page) -> None:
 
     probe.ready.connect(fill)
     probe.start()
-
-
-# ------------------------------------------------------------
-# API 引擎的三个输入框：只在 engine == "api" 时出现
-# ------------------------------------------------------------
-
-def _wire_api(page) -> None:
-    card = getattr(page, "model", None)
-
-    if card is None:
-        return
-
-    try:
-        from qtui.settings import build_api_card
-
-        host = card.parentWidget()
-        api = build_api_card(host)
-    except Exception as error:
-        print("[settings] API 卡未接入:", error)
-        return
-
-    layout = host.layout()
-
-    if layout is not None:
-        layout.insertWidget(layout.indexOf(card) + 1, api)
-
-    page.api_card = api
-
-    values = config.read().get("translation", {})
-    api.url_edit.setText(values.get("api_url", ""))
-    api.key_edit.setText(values.get("api_key", ""))
-    api.model_edit.setText(values.get("api_model", ""))
-
-    timer = QTimer(page)
-    timer.setSingleShot(True)
-    timer.setInterval(500)
-
-    def flush() -> None:
-        config.update(
-            "translation",
-            api_url=api.url_edit.text().strip(),
-            api_key=api.key_edit.text().strip(),
-            api_model=api.model_edit.text().strip(),
-        )
-
-    timer.timeout.connect(flush)
-
-    for edit in (api.url_edit, api.key_edit, api.model_edit):
-        edit.textChanged.connect(lambda _text: timer.start())
-
-    api.setVisible(config.read().get("translation", {}).get("engine") == "api")
-
-
-def refresh_api_visibility(page) -> None:
-    api = getattr(page, "api_card", None)
-
-    if api is None:
-        return
-
-    engine = config.read().get("translation", {}).get("engine", "local")
-    api.setVisible(engine == "api")

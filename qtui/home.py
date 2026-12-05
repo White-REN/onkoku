@@ -18,7 +18,7 @@ from qtui.theme import (
     font_mono,
     font_ui,
 )
-from qtui.widgets import Btn, Card, Chip, Tile
+from qtui.widgets import StatusCard, Btn, Card, Chip, Tile
 
 class HomeCard(Card):
     """可复用的工作台流水线入口卡片。"""
@@ -145,7 +145,7 @@ from qtui.theme import (
     font_mono,
     font_ui,
 )
-from qtui.widgets import Bar, Btn, Card
+from qtui.widgets import StatusCard, Bar, Btn, Card
 
 class HomePage(QWidget):
     """工作台整页：一键出片横幅 + 双流水线入口卡片 + 页脚。"""
@@ -288,6 +288,19 @@ class HomePage(QWidget):
         cards_row.addWidget(self.card_japanese, 1)
         cards_row.addWidget(self.card_translate, 1)
         root.addLayout(cards_row, 0)
+
+        # 两张流水线状态卡：一键出片跑的时候，这里分别显示识别段和翻译段的进度
+        root.addSpacing(14)
+
+        status_row = QHBoxLayout()
+        status_row.setContentsMargins(0, 0, 0, 0)
+        status_row.setSpacing(14)
+
+        self.status_japanese = StatusCard("日语字幕", "VIDEO → JA", container)
+        self.status_translate = StatusCard("字幕翻译", "JA → ZH", container)
+        status_row.addWidget(self.status_japanese, 1)
+        status_row.addWidget(self.status_translate, 1)
+        root.addLayout(status_row, 0)
 
         # 剩余高度交给空白，卡片保持自然高度（和 Tk 版一致）
         root.addStretch(1)

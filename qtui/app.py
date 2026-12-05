@@ -24,6 +24,17 @@ def create_app(argv: list[str] | None = None) -> tuple[QApplication, MainWindow]
 
     apply_theme(app)
 
+    # 任务栏图标：应用级也设一次，否则某些情况下（比如窗口还没显示）
+    # 任务栏会用 Qt 的默认图标
+    try:
+        from qtui.window import app_icon
+
+        icon = app_icon()
+        if icon is not None:
+            app.setWindowIcon(icon)
+    except Exception:
+        pass
+
     window = MainWindow()
     return app, window
 

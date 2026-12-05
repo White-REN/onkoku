@@ -22,7 +22,7 @@ from qtui.theme import (
     font_mono,
     font_ui,
 )
-from qtui.widgets import Bar, Btn, Card, LogPanel, StageRow
+from qtui.widgets import SectionHeading, Bar, Btn, Card, LogPanel, StageRow
 
 class PipelinePage(QWidget):
     """日语字幕 / 字幕翻译共用的单任务流水线页面模板。"""
@@ -86,10 +86,7 @@ class PipelinePage(QWidget):
 
         # 2) SOURCE 小节
         root.addSpacing(22)
-        lbl_source_sec = QLabel("SOURCE", container)
-        lbl_source_sec.setFont(font_mono(8, letter_spacing=1.0))
-        lbl_source_sec.setStyleSheet(f"color: {TEXT_3}; background: transparent;")
-        root.addWidget(lbl_source_sec)
+        root.addWidget(SectionHeading("SOURCE", "", container))
 
         root.addSpacing(8)
 
@@ -132,12 +129,13 @@ class PipelinePage(QWidget):
         pipe_hdr.setContentsMargins(0, 0, 0, 0)
         pipe_hdr.setSpacing(8)
 
-        lbl_pipe_sec = QLabel("PIPELINE", container)
-        lbl_pipe_sec.setFont(font_mono(8, letter_spacing=1.0))
-        lbl_pipe_sec.setStyleSheet(f"color: {TEXT_3}; background: transparent;")
-        pipe_hdr.addWidget(lbl_pipe_sec, 1, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        pipe_hdr.addWidget(
+            SectionHeading("PIPELINE", f"{len(stages)} STAGES", container),
+            1,
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+        )
 
-        lbl_stage_count = QLabel(f"{len(stages)} STAGES", container)
+        lbl_stage_count = QLabel("", container)
         lbl_stage_count.setFont(font_mono(8))
         lbl_stage_count.setStyleSheet(f"color: {TEXT_3}; background: transparent;")
         pipe_hdr.addWidget(lbl_stage_count, 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
@@ -161,10 +159,7 @@ class PipelinePage(QWidget):
         # 4) PROGRESS 小节
         root.addSpacing(18)
 
-        lbl_prog_sec = QLabel("PROGRESS", container)
-        lbl_prog_sec.setFont(font_mono(8, letter_spacing=1.0))
-        lbl_prog_sec.setStyleSheet(f"color: {TEXT_3}; background: transparent;")
-        root.addWidget(lbl_prog_sec)
+        root.addWidget(SectionHeading("PROGRESS", "", container))
 
         root.addSpacing(8)
 

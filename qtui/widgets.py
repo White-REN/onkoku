@@ -14,7 +14,7 @@ from PySide6.QtCore import (
     Qt,
     Signal,
 )
-from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QFontMetrics, QColor, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 from qtui.theme import (
     ACCENT,
@@ -899,3 +899,227 @@ class StageRow(QWidget):
         color_hex, default_text = self._STATE_MAP.get(state, (TEXT_3, state))
         self._status.setText(text if text is not None else default_text)
         self._status.setStyleSheet(f"color: {color_hex}; background: transparent;")
+
+
+from PySide6.QtGui import QColor, QPalette
+from qtui.theme import ACCENT, DANGER, TEXT, TEXT_3, font_mono, font_ui
+from qtui.widgets import Bar, Card
+
+def _set_fg(label: QLabel, color: str) -> None:
+    pal = label.palette()
+    pal.setColor(QPalette.ColorRole.WindowText, QColor(color))
+    label.setPalette(pal)
+
+class StatusCard(Card):
+    """工作台底部的流水线状态卡，固定高度 96。"""
+
+    _STATE_MAP = {
+        "idle": ("IDLE", TEXT_3),
+        "running": ("RUNNING", ACCENT),
+        "done": ("DONE", ACCENT),
+        "error": ("ERROR", DANGER),
+    }
+
+    def __init__(
+        self,
+        title: str,
+        subtitle: str,
+        parent: QWidget | None = None,
+    ):
+        super().__init__(parent)
+        self.setFixedHeight(96)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+
+        self.body.setContentsMargins(14, 12, 14, 12)
+        self.body.setSpacing(0)
+
+        top_row = QHBoxLayout()
+        top_row.setContentsMargins(0, 0, 0, 0)
+        top_row.setSpacing(0)
+
+        lbl_title = QLabel(title, self)
+        lbl_title.setFont(font_ui(10, bold=True))
+        _set_fg(lbl_title, TEXT)
+        top_row.addWidget(lbl_title, 0, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+
+        top_row.addSpacing(8)
+
+        lbl_sub = QLabel(subtitle, self)
+        lbl_sub.setFont(font_mono(7))
+        _set_fg(lbl_sub, TEXT_3)
+        top_row.addWidget(lbl_sub, 0, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+
+        top_row.addStretch(1)
+
+        self.state_label = QLabel("IDLE", self)
+        self.state_label.setFont(font_mono(7, bold=True))
+        _set_fg(self.state_label, TEXT_3)
+        top_row.addWidget(self.state_label, 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+
+        self.body.addLayout(top_row)
+        self.body.addSpacing(14)
+
+        self.bar = Bar(height=5, parent=self)
+        self.body.addWidget(self.bar)
+
+        self.body.addSpacing(9)
+
+        self.step_label = QLabel("等待开始", self)
+        self.step_label.setFont(font_ui(8))
+        _set_fg(self.step_label, TEXT_3)
+        self.body.addWidget(self.step_label)
+
+        self.set_status("idle")
+
+    def set_status(
+        self,
+        state: str,
+        text: str | None = None,
+        progress: float | None = None,
+    ) -> None:
+        badge, color = self._STATE_MAP.get(state, (state.upper(), TEXT_3))
+        self.state_label.setText(badge)
+        _set_fg(self.state_label, color)
+
+        if progress is not None:
+            self.bar.set(progress)
+
+        if text is not None:
+            self.step_label.setText(text)
+
+
+
+from PySide6.QtCore import QRectF, Qt
+from PySide6.QtGui import QColor, QPainter, QPixmap
+from PySide6.QtWidgets import QWidget
+
+import paths
+from qtui.theme import ACCENT, LAYER_ALT, font_mono
+
+class BrandLogo(QWidget):
+    """侧边栏左上角品牌图标，固定 32x32。"""
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setFixedSize(32, 32)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+
+        self._pixmap: QPixmap | None = None
+        logo_file = paths.RESOURCE_DIR / "assets" / "logo.png"
+        if logo_file.is_file():
+            pm = QPixmap(str(logo_file))
+            if not pm.isNull():
+                self._pixmap = pm.scaled(
+                    32,
+                    32,
+                    Qt.AspectRatioMode.KeepAspectRatio,
+                    Qt.TransformationMode.SmoothTransformation,
+                )
+
+    def paintEvent(self, _event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+
+        if self._pixmap is not None:
+            x = (32 - self._pixmap.width()) // 2
+            y = (32 - self._pixmap.height()) // 2
+            painter.drawPixmap(x, y, self._pixmap)
+        else:
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(LAYER_ALT))
+            painter.drawRoundedRect(QRectF(0.0, 0.0, 32.0, 32.0), 8.0, 8.0)
+
+            painter.setFont(font_mono(7, bold=True))
+            painter.setPen(QColor(ACCENT))
+            painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "[ST]")
+
+
+
+from PySide6.QtCore import QRectF, Qt
+from PySide6.QtGui import QColor, QPainter
+from PySide6.QtWidgets import QSizePolicy, QWidget
+
+from qtui.theme import ACCENT, TEXT_3, font_mono
+
+class SectionHeading(QWidget):
+    """分组标题行，固定高度 16。"""
+
+    def __init__(
+        self,
+        title: str,
+        note: str = "",
+        parent: QWidget | None = None,
+    ):
+        super().__init__(parent)
+        self._title = title.upper()
+        self._note = note
+
+        self.setFixedHeight(16)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+
+    def sizeHint(self) -> QSize:
+        """标题 + 注记的实际宽度。
+
+        默认 QWidget 的 sizeHint 是 (-1, -1)，放进带 stretch 的
+        QHBoxLayout 里会被压成 0 宽，标题就看不见了。
+        """
+        fm_bullet = QFontMetrics(font_mono(7))
+        fm_title = QFontMetrics(font_mono(8, bold=True))
+        fm_note = QFontMetrics(font_mono(8))
+
+        width = fm_bullet.horizontalAdvance("\u25aa") + 7
+        width += fm_title.horizontalAdvance(self._title) + 4
+
+        if self._note:
+            width += fm_note.horizontalAdvance(self._note) + 16
+
+        return QSize(int(width) + 4, 16)
+
+    def set_note(self, note: str) -> None:
+        if self._note != note:
+            self._note = note
+            self.update()
+
+    def paintEvent(self, _event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+
+        w = float(self.width())
+        h = float(self.height())
+
+        # 最左 "▪"（font_mono 7，ACCENT）
+        glyph_font = font_mono(7)
+        painter.setFont(glyph_font)
+        painter.setPen(QColor(ACCENT))
+        glyph_w = float(painter.fontMetrics().horizontalAdvance("▪"))
+        painter.drawText(
+            QRectF(0.0, 0.0, glyph_w + 2.0, h),
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+            "▪",
+        )
+
+        # 右侧可选注记（font_mono 8，TEXT_3）
+        note_w = 0.0
+        if self._note:
+            painter.setFont(font_mono(8))
+            painter.setPen(QColor(TEXT_3))
+            note_w = float(painter.fontMetrics().horizontalAdvance(self._note))
+            painter.drawText(
+                QRectF(max(0.0, w - note_w), 0.0, note_w, h),
+                Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
+                self._note,
+            )
+
+        # 标题（font_mono 8 bold，TEXT_3，全大写）
+        title_x = glyph_w + 7.0
+        right_bound = (w - note_w - 8.0) if self._note else w
+        title_w = max(0.0, right_bound - title_x)
+        if title_w > 0.0:
+            painter.setFont(font_mono(8, bold=True))
+            painter.setPen(QColor(TEXT_3))
+            painter.drawText(
+                QRectF(title_x, 0.0, title_w, h),
+                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                self._title,
+            )

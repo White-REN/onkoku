@@ -1,20 +1,34 @@
 """设置页的各个卡片构造函数。"""
 
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QSizePolicy, QWidget
-
+from PySide6.QtCore import QSize, Qt, Signal
+from PySide6.QtGui import QColor, QPainter
+from PySide6.QtWidgets import (
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QPlainTextEdit,
+    QScrollArea,
+    QSizePolicy,
+    QStackedWidget,
+    QVBoxLayout,
+    QWidget,
+)
 from qtui.theme import (
     ACCENT,
+    BG,
     DANGER,
     LAYER_ALT,
+    PAGE_PAD,
+    RADIUS_CTRL,
     STROKE_SOFT,
     TEXT,
+    TEXT_2,
     TEXT_3,
     font_mono,
     font_ui,
 )
-from qtui.widgets import Card, Chip
-
+from qtui.widgets import SectionHeading, Btn, Card, Chip, Segmented
 def build_hardware_card(parent: QWidget | None = None) -> Card:
     """构建硬件与运行库状态卡片，并将所有可动态更新的控件引用挂载到返回实例上。"""
     card = Card(parent)
@@ -97,154 +111,281 @@ def build_hardware_card(parent: QWidget | None = None) -> Card:
     return card
 
 
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (
-    QFrame,
-    QHBoxLayout,
-    QLabel,
-    QSizePolicy,
-    QVBoxLayout,
-    QWidget,
-)
+class _ModelRow(QWidget):
+    """可点击的模型选择行。"""
 
-from qtui.theme import (
-    ACCENT,
-    STROKE_SOFT,
-    TEXT,
-    TEXT_3,
-    font_mono,
-    font_ui,
-)
-from qtui.widgets import Btn, Card, Segmented
+    clicked = Signal(int)
 
-def build_model_card(parent: QWidget | None = None) -> Card:
-    """构建翻译引擎与本地模型管理卡片，并将可动态更新的控件引用挂载到返回实例上。"""
-    card = Card(parent)
-    card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-    card.body.setContentsMargins(14, 12, 14, 12)
-    card.body.setSpacing(0)
+    def __init__(
+        self,
+        index: int,
+        name: str,
+        detail: str,
+        status: str,
+        ready: bool,
+        parent: QWidget | None = None,
+    ):
+        super().__init__(parent)
+        self._index = index
+        self._selected = False
 
-    # 1) 顶部行：左 "翻译引擎" + 右旁注 "本地 7B · GGUF"
-    top_row = QHBoxLayout()
-    top_row.setContentsMargins(0, 0, 0, 0)
-    top_row.setSpacing(8)
+        self.setFixedHeight(40)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
 
-    lbl_title = QLabel("翻译引擎", card)
-    lbl_title.setFont(font_ui(10))
-    lbl_title.setStyleSheet(f"color: {TEXT}; background: transparent;")
-    top_row.addWidget(lbl_title, 0, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
-
-    card.engine_note = QLabel("本地 7B · GGUF", card)
-    card.engine_note.setFont(font_ui(9))
-    card.engine_note.setStyleSheet(f"color: {TEXT_3}; background: transparent;")
-    top_row.addWidget(card.engine_note, 1, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-
-    card.body.addLayout(top_row)
-
-    # 2) 10px 后：Segmented(["本地模型", "API"], 0)
-    card.body.addSpacing(10)
-    card.segmented = Segmented(["本地模型", "API"], 0, parent=card)
-    card.body.addWidget(card.segmented)
-
-    # 3) 14px 后：1px 分隔线（STROKE_SOFT）
-    card.body.addSpacing(14)
-    sep1 = QFrame(card)
-    sep1.setFixedHeight(1)
-    sep1.setFrameShape(QFrame.Shape.NoFrame)
-    sep1.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-    sep1.setStyleSheet(f"background-color: {STROKE_SOFT};")
-    card.body.addWidget(sep1)
-    card.body.addSpacing(12)
-
-    # 4) 模型列表：两行（日译中 7B / 日译中 14B）
-    model_specs = [
-        ("日译中 7B", "Q5_K_M · 4.4 GB", "就绪", True),
-        ("日译中 14B", "Q4_K_M · 7.9 GB", "未下载", False),
-    ]
-    card.model_rows = []
-
-    for idx, (m_name, m_detail, m_status, is_ready) in enumerate(model_specs):
-        if idx > 0:
-            card.body.addSpacing(10)
-
-        row = QHBoxLayout()
+        row = QHBoxLayout(self)
         row.setContentsMargins(0, 0, 0, 0)
-        row.setSpacing(12)
+        row.setSpacing(10)
+
+        self.mark = QLabel("○", self)
+        self.mark.setFixedWidth(12)
+        self.mark.setFont(font_mono(7))
+        self.mark.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.mark.setStyleSheet(f"color: {TEXT_3}; background: transparent;")
+        row.addWidget(self.mark, 0, Qt.AlignmentFlag.AlignVCenter)
 
         info_col = QVBoxLayout()
         info_col.setContentsMargins(0, 0, 0, 0)
         info_col.setSpacing(2)
 
-        lbl_name = QLabel(m_name, card)
-        lbl_name.setFont(font_ui(10))
-        lbl_name.setStyleSheet(f"color: {TEXT}; background: transparent;")
-        info_col.addWidget(lbl_name)
+        self.name = QLabel(name, self)
+        self.name.setFont(font_mono(8))
+        self.name.setStyleSheet(f"color: {TEXT_2}; background: transparent;")
+        info_col.addWidget(self.name)
 
-        lbl_detail = QLabel(m_detail, card)
-        lbl_detail.setFont(font_ui(8))
-        lbl_detail.setStyleSheet(f"color: {TEXT_3}; background: transparent;")
-        info_col.addWidget(lbl_detail)
+        self.detail = QLabel(detail, self)
+        self.detail.setFont(font_ui(8))
+        self.detail.setStyleSheet(f"color: {TEXT_3}; background: transparent;")
+        info_col.addWidget(self.detail)
 
         row.addLayout(info_col, 1)
 
-        lbl_status = QLabel(m_status, card)
-        lbl_status.setFont(font_mono(8))
-        lbl_status.setStyleSheet(f"color: {ACCENT}; background: transparent;")
-        lbl_status.setVisible(is_ready)
-        row.addWidget(lbl_status, 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        self.status = QLabel(status, self)
+        self.status.setFont(font_mono(8))
+        self.status.setStyleSheet(f"color: {ACCENT}; background: transparent;")
+        self.status.setVisible(ready)
+        row.addWidget(self.status, 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
 
-        btn_dl = Btn("下载", style="standard", height=26, padx=12, parent=card)
-        btn_dl.setVisible(not is_ready)
-        row.addWidget(btn_dl, 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        self.button = Btn("下载", style="standard", height=26, padx=12, parent=self)
+        self.button.setVisible(not ready)
+        row.addWidget(self.button, 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
 
-        card.body.addLayout(row)
-        card.model_rows.append(
-            {
-                "name": lbl_name,
-                "detail": lbl_detail,
-                "status": lbl_status,
-                "button": btn_dl,
-            }
-        )
+    def set_selected(self, selected: bool) -> None:
+        self._selected = selected
+        if selected:
+            self.mark.setText("●")
+            self.mark.setStyleSheet(f"color: {ACCENT}; background: transparent;")
+            self.name.setStyleSheet(f"color: {TEXT}; background: transparent;")
+        else:
+            self.mark.setText("○")
+            self.mark.setStyleSheet(f"color: {TEXT_3}; background: transparent;")
+            self.name.setStyleSheet(f"color: {TEXT_2}; background: transparent;")
 
-    # 5) 12px 后：模型总占用 + 打开目录按钮
-    card.body.addSpacing(12)
-    bottom_row = QHBoxLayout()
-    bottom_row.setContentsMargins(0, 0, 0, 0)
-    bottom_row.setSpacing(12)
+    def mousePressEvent(self, event) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.clicked.emit(self._index)
+        super().mousePressEvent(event)
 
-    card.total_label = QLabel("模型总占用   12.3 GB", card)
-    card.total_label.setFont(font_ui(9))
-    card.total_label.setStyleSheet(f"color: {TEXT_3}; background: transparent;")
-    bottom_row.addWidget(card.total_label, 1, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+class _FitStackedWidget(QStackedWidget):
+    """高度自适应当前页的堆叠容器，避免本地/API 切换后底部留白。"""
 
-    card.open_dir_btn = Btn("打开目录", style="standard", height=26, padx=12, parent=card)
-    bottom_row.addWidget(card.open_dir_btn, 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+    def sizeHint(self):
+        cur = self.currentWidget()
+        return cur.sizeHint() if cur is not None else super().sizeHint()
 
-    card.body.addLayout(bottom_row)
+    def minimumSizeHint(self):
+        cur = self.currentWidget()
+        return cur.minimumSizeHint() if cur is not None else super().minimumSizeHint()
 
-    return card
+class _ModelCard(Card):
+    """翻译引擎卡片：支持本地 GGUF 模型选择与远程 API 参数切换。"""
 
+    model_selected = Signal(int)
+    api_changed = Signal()
 
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (
-    QFrame,
-    QLabel,
-    QPlainTextEdit,
-    QSizePolicy,
-    QWidget,
-)
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.body.setContentsMargins(14, 12, 14, 12)
+        self.body.setSpacing(0)
 
-from qtui.theme import (
-    ACCENT,
-    LAYER_ALT,
-    RADIUS_CTRL,
-    TEXT,
-    TEXT_2,
-    TEXT_3,
-    font_ui,
-)
-from qtui.widgets import Card
+        # 1) 顶部行：左 "翻译引擎" + 右旁注
+        top_row = QHBoxLayout()
+        top_row.setContentsMargins(0, 0, 0, 0)
+        top_row.setSpacing(8)
+
+        lbl_title = QLabel("翻译引擎", self)
+        lbl_title.setFont(font_ui(10))
+        lbl_title.setStyleSheet(f"color: {TEXT}; background: transparent;")
+        top_row.addWidget(lbl_title, 0, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+
+        self.engine_note = QLabel("本地 GGUF · 离线", self)
+        self.engine_note.setFont(font_ui(9))
+        self.engine_note.setStyleSheet(f"color: {TEXT_3}; background: transparent;")
+        top_row.addWidget(self.engine_note, 1, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+
+        self.body.addLayout(top_row)
+
+        # 2) 10px 后 Segmented(["本地模型", "API"], 0)
+        self.body.addSpacing(10)
+        self.segmented = Segmented(["本地模型", "API"], 0, parent=self)
+        # 拉满整行太长，按内容宽度给一个适中的固定值
+        self.segmented.setFixedWidth(260)
+        self.segmented.changed.connect(self._on_segmented_changed)
+        self.body.addWidget(self.segmented)
+
+        # 3) 14px 后 1px 分隔线（STROKE_SOFT）
+        self.body.addSpacing(14)
+        sep = QFrame(self)
+        sep.setFixedHeight(1)
+        sep.setFrameShape(QFrame.Shape.NoFrame)
+        sep.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        sep.setStyleSheet(f"background-color: {STROKE_SOFT};")
+        self.body.addWidget(sep)
+        self.body.addSpacing(12)
+
+        # 4) 主体区：QStackedWidget 装两页
+        self.stack = _FitStackedWidget(self)
+        self.stack.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.stack.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+
+        # 页 A：本地模型
+        page_local = QWidget(self.stack)
+        page_local.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        local_layout = QVBoxLayout(page_local)
+        local_layout.setContentsMargins(0, 0, 0, 0)
+        local_layout.setSpacing(0)
+
+        model_specs = [
+            ("日译中 7B", "Q5_K_M · 4.4 GB", "就绪", True),
+            ("日译中 14B", "Q4_K_M · 7.9 GB", "未下载", False),
+        ]
+        self.model_rows: list[dict] = []
+
+        for idx, (m_name, m_detail, m_status, is_ready) in enumerate(model_specs):
+            if idx > 0:
+                local_layout.addSpacing(6)
+
+            row_w = _ModelRow(idx, m_name, m_detail, m_status, is_ready, parent=page_local)
+            row_w.clicked.connect(self._on_row_clicked)
+            local_layout.addWidget(row_w)
+
+            self.model_rows.append(
+                {
+                    "row": row_w,
+                    "name": row_w.name,
+                    "detail": row_w.detail,
+                    "status": row_w.status,
+                    "button": row_w.button,
+                    "mark": row_w.mark,
+                }
+            )
+
+        local_layout.addSpacing(12)
+
+        bottom_row = QHBoxLayout()
+        bottom_row.setContentsMargins(0, 0, 0, 0)
+        bottom_row.setSpacing(12)
+
+        self.total_label = QLabel("模型总占用   12.3 GB", page_local)
+        self.total_label.setFont(font_ui(9))
+        self.total_label.setStyleSheet(f"color: {TEXT_3}; background: transparent;")
+        bottom_row.addWidget(self.total_label, 1, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+
+        self.open_dir_btn = Btn("打开目录", style="standard", height=26, padx=12, parent=page_local)
+        bottom_row.addWidget(self.open_dir_btn, 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+
+        local_layout.addLayout(bottom_row)
+        self.stack.addWidget(page_local)
+
+        # 页 B：API 配置
+        page_api = QWidget(self.stack)
+        page_api.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        api_layout = QVBoxLayout(page_api)
+        api_layout.setContentsMargins(0, 0, 0, 0)
+        api_layout.setSpacing(0)
+
+        input_qss = f"""
+            QLineEdit {{
+                background-color: {LAYER_ALT};
+                color: {TEXT};
+                border: none;
+                border-radius: {RADIUS_CTRL}px;
+                padding: 0px 10px;
+                selection-background-color: {ACCENT};
+                selection-color: #0a0a0a;
+            }}
+        """
+
+        def _make_api_row(label_text: str, placeholder: str, password: bool = False) -> QLineEdit:
+            r = QHBoxLayout()
+            r.setContentsMargins(0, 0, 0, 0)
+            r.setSpacing(10)
+
+            lbl = QLabel(label_text, page_api)
+            lbl.setFixedWidth(68)
+            lbl.setFont(font_ui(9))
+            lbl.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+            lbl.setStyleSheet(f"color: {TEXT_3}; background: transparent;")
+            r.addWidget(lbl, 0, Qt.AlignmentFlag.AlignVCenter)
+
+            edit = QLineEdit(page_api)
+            edit.setFixedHeight(30)
+            edit.setFont(font_ui(9))
+            edit.setPlaceholderText(placeholder)
+            edit.setStyleSheet(input_qss)
+            edit.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+            if password:
+                edit.setEchoMode(QLineEdit.EchoMode.Password)
+            edit.textChanged.connect(lambda _t: self.api_changed.emit())
+            r.addWidget(edit, 1, Qt.AlignmentFlag.AlignVCenter)
+
+            api_layout.addLayout(r)
+            return edit
+
+        self.url_edit = _make_api_row("接口地址", "http://127.0.0.1:8080/v1/chat/completions")
+        api_layout.addSpacing(10)
+        self.key_edit = _make_api_row("密钥", "sk-...", password=True)
+        api_layout.addSpacing(10)
+        self.model_edit = _make_api_row("模型名", "gpt-4o-mini")
+
+        api_layout.addSpacing(8)
+        api_hint = QLabel("走 OpenAI 兼容协议，地址填到 /v1/chat/completions 为止", page_api)
+        api_hint.setFont(font_ui(8))
+        api_hint.setStyleSheet(f"color: {TEXT_3}; background: transparent;")
+        api_layout.addWidget(api_hint)
+
+        self.stack.addWidget(page_api)
+        self.body.addWidget(self.stack)
+
+        self.select_model(0, emit=False)
+        self.set_engine("local")
+
+    def select_model(self, index: int, emit: bool = True) -> None:
+        for i, item in enumerate(self.model_rows):
+            item["row"].set_selected(i == index)
+        if emit:
+            self.model_selected.emit(index)
+
+    def _on_row_clicked(self, index: int) -> None:
+        self.select_model(index, emit=True)
+
+    def _on_segmented_changed(self, index: int) -> None:
+        self.set_engine("api" if index == 1 else "local")
+
+    def set_engine(self, engine: str) -> None:
+        is_api = engine == "api"
+        self.segmented.set_index(1 if is_api else 0, emit=False)
+        self.stack.setCurrentIndex(1 if is_api else 0)
+        self.engine_note.setText("API · 远程调用" if is_api else "本地 GGUF · 离线")
+        self.stack.updateGeometry()
+        self.updateGeometry()
+
+def build_model_card(parent: QWidget | None = None) -> Card:
+    """构建翻译引擎卡片，支持本地 GGUF 模型与远程 API 配置切换。"""
+    return _ModelCard(parent)
+
 
 def build_glossary_card(parent: QWidget | None = None) -> Card:
     """构建专有名词词表卡片，并将多行编辑器引用挂载到 card.editor。"""
@@ -290,30 +431,6 @@ def build_glossary_card(parent: QWidget | None = None) -> Card:
     card.editor = editor
     return card
 
-
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (
-    QFrame,
-    QLabel,
-    QScrollArea,
-    QVBoxLayout,
-    QWidget,
-)
-
-from qtui.settings import (
-    build_glossary_card,
-    build_hardware_card,
-    build_model_card,
-)
-from qtui.theme import (
-    BG,
-    PAGE_PAD,
-    TEXT,
-    TEXT_2,
-    TEXT_3,
-    font_mono,
-    font_ui,
-)
 
 class SettingsPage(QWidget):
     """设置页：硬件信息、翻译引擎与模型管理、专有名词词表。"""
@@ -372,10 +489,7 @@ class SettingsPage(QWidget):
 
         for title_text, builder, attr_name in sections:
             root.addSpacing(20)
-            sec_lbl = QLabel(title_text, container)
-            sec_lbl.setFont(font_mono(8, letter_spacing=1.0))
-            sec_lbl.setStyleSheet(f"color: {TEXT_3}; background: transparent;")
-            root.addWidget(sec_lbl)
+            root.addWidget(SectionHeading(title_text, "", container))
 
             root.addSpacing(8)
             card = builder(container)
@@ -385,79 +499,3 @@ class SettingsPage(QWidget):
         root.addStretch(1)
 
 
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (
-    QHBoxLayout,
-    QLabel,
-    QLineEdit,
-    QSizePolicy,
-    QWidget,
-)
-
-from qtui.theme import (
-    ACCENT,
-    LAYER_ALT,
-    RADIUS_CTRL,
-    TEXT,
-    TEXT_3,
-    font_ui,
-)
-from qtui.widgets import Card
-
-def build_api_card(parent: QWidget | None = None) -> Card:
-    """构建远程 API 翻译参数配置卡片，并将输入框引用挂载到返回实例上。"""
-    card = Card(parent)
-    card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-    card.body.setContentsMargins(14, 12, 14, 12)
-    card.body.setSpacing(0)
-
-    input_qss = f"""
-        QLineEdit {{
-            background-color: {LAYER_ALT};
-            color: {TEXT};
-            border: none;
-            border-radius: {RADIUS_CTRL}px;
-            padding: 0px 10px;
-            selection-background-color: {ACCENT};
-            selection-color: #0a0a0a;
-        }}
-    """
-
-    def _make_row(label_text: str, placeholder: str, password: bool = False) -> QLineEdit:
-        row = QHBoxLayout()
-        row.setContentsMargins(0, 0, 0, 0)
-        row.setSpacing(10)
-
-        lbl = QLabel(label_text, card)
-        lbl.setFixedWidth(68)
-        lbl.setFont(font_ui(9))
-        lbl.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
-        lbl.setStyleSheet(f"color: {TEXT_3}; background: transparent;")
-        row.addWidget(lbl, 0, Qt.AlignmentFlag.AlignVCenter)
-
-        edit = QLineEdit(card)
-        edit.setFixedHeight(30)
-        edit.setFont(font_ui(9))
-        edit.setPlaceholderText(placeholder)
-        edit.setStyleSheet(input_qss)
-        edit.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        if password:
-            edit.setEchoMode(QLineEdit.EchoMode.Password)
-        row.addWidget(edit, 1, Qt.AlignmentFlag.AlignVCenter)
-
-        card.body.addLayout(row)
-        return edit
-
-    card.url_edit = _make_row("接口地址", "http://127.0.0.1:8080/v1/chat/completions")
-    card.body.addSpacing(10)
-    card.key_edit = _make_row("密钥", "sk-...", password=True)
-    card.body.addSpacing(10)
-    card.model_edit = _make_row("模型名", "gpt-4o-mini")
-
-    card.body.addSpacing(8)
-    hint = QLabel("走 OpenAI 兼容协议，地址填到 /v1/chat/completions 为止", card)
-    hint.setFont(font_ui(8))
-    hint.setStyleSheet(f"color: {TEXT_3}; background: transparent;")
-    card.body.addWidget(hint)
-
-    return card

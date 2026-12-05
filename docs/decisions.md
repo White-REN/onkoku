@@ -1096,3 +1096,26 @@ Tk 能给的帧率上限约 11 FPS。已做的优化：
 
 构建前的旧产物移到了 `../_dist_backup/`（两份，各约 340MB），
 按删除策略没有自动清理，需要时手动删。
+
+## 2026-12-05 按反馈修四处
+
+1. **logo**：`_BrandHeader` 把 32x32 的 logo.png 缩成了 20x20，改成按原尺寸；
+   而且从来没调过 `setWindowIcon`，任务栏是 Qt 默认图 —— 补 `app_icon()`
+   （窗口 + QApplication 各设一次）
+2. **主页两张进度条**：新增 `StatusCard`（名称 / IDLE 状态 / 5px 条 / 步骤行），
+   放在两张入口卡下面；一键出片时按 52% 分界拆成识别段和翻译段分别推进
+3. **绿色字词**：新增 `SectionHeading`（▪ + 标题 + 右侧注记），
+   用在两个流水线页和设置页三段；`▪` 是 ACCENT
+4. **API 与模型互换位置**：模型卡改用 QStackedWidget，本地页 / API 页互斥；
+   模型行加 ●/○ 单选标记并支持点击切换（写回 `translation.model`）；
+   删掉外面那张独立 API 卡（`build_api_card` 已废）
+
+三个自己踩的坑：
+
+- `SectionHeading` 没实现 `sizeHint`，放进带 stretch 的 QHBoxLayout 里宽度被压成 0，
+  PIPELINE 标题整行消失 → 按字体实测补 sizeHint
+- 写文件时 `\n` 被转义成 `/n`，widgets.py 语法坏了 → 用 Edit 按行修复
+- settings.py 里累积了 6 组散落的 import 块，归并时把
+  `from qtui.settings import ...` 自己导自己也提到了顶部，造成循环导入 → 删掉
+
+顺带：分段器原本拉满整行，改固定 260 宽。

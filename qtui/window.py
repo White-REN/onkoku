@@ -30,6 +30,19 @@ from qtui.theme import (
 )
 from qtui.widgets import NavItem, StatusDot
 
+def app_icon():
+    """窗口 / 任务栏图标。拿不到返回 None，交给系统用默认图标。"""
+    from PySide6.QtGui import QIcon
+
+    path = _resolve_asset("assets/logo.png")
+
+    if not path.is_file():
+        return None
+
+    icon = QIcon(str(path))
+    return None if icon.isNull() else icon
+
+
 def _resolve_asset(rel_path: str) -> Path:
     base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
     return base / rel_path
@@ -46,9 +59,10 @@ class _BrandHeader(QWidget):
         if logo_path.is_file():
             pm = QPixmap(str(logo_path))
             if not pm.isNull():
+                # logo.png 本身就是 32x32 成品，缩放会糊；Tk 版也是按原尺寸贴
                 self._logo_pixmap = pm.scaled(
-                    20,
-                    20,
+                    32,
+                    32,
                     Qt.AspectRatioMode.KeepAspectRatio,
                     Qt.TransformationMode.SmoothTransformation,
                 )
@@ -110,6 +124,10 @@ class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("Onkoku")
+
+        icon = app_icon()
+        if icon is not None:
+            self.setWindowIcon(icon)
         self.resize(1200, 840)
         self.setMinimumSize(980, 640)
         self.setStyleSheet(f"QMainWindow {{ background-color: {BG}; }}")
@@ -270,11 +288,44 @@ class MainWindow(QMainWindow):
             home.progress_text.setText("%d%%" % round(value))
             home.progress_status.setText(text)
 
+            # 一条命令跑完两段流水线，把总进度拆开喂给两张卡：
+            # 识别段占前 52%，翻译段从 56% 开始
+            japanese = getattr(home, "status_japanese", None)
+            translate = getattr(home, "status_translate", None)
+
+            if japanese is None or translate is None:
+                return
+
+            if value <= 52:
+                japanese.set_status("running", text, min(95.0, value / 52.0 * 95.0))
+            elif value < 88:
+                japanese.set_status("done", "日语字幕完成", 100.0)
+                translate.set_status("running", text, (value - 52.0) / 36.0 * 90.0)
+            else:
+                japanese.set_status("done", "日语字幕完成", 100.0)
+                translate.set_status("running", text, 92.0)
+
         def on_status(state: str) -> None:
             self._set_job_state("oneshot", state)
 
         controller.progress.connect(on_progress)
         controller.status.connect(on_status)
+
+        def on_finished(ok: bool, reason: str) -> None:
+            japanese = getattr(home, "status_japanese", None)
+            translate = getattr(home, "status_translate", None)
+
+            if japanese is None or translate is None:
+                return
+
+            if ok:
+                japanese.set_status("done", "日语字幕完成", 100.0)
+                translate.set_status("done", "双语 MKV 完成", 100.0)
+            else:
+                target = japanese if not translate.bar.value() else translate
+                target.set_status("error", reason or "失败")
+
+        controller.finished.connect(on_finished)
 
         def start() -> None:
             if controller.busy:
