@@ -1,0 +1,275 @@
+"""两页共用的流水线页面模板。"""
+
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QKeySequence, QShortcut
+from PySide6.QtWidgets import (
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QScrollArea,
+    QSizePolicy,
+    QVBoxLayout,
+    QWidget,
+)
+
+from qtui.theme import (
+    ACCENT,
+    BG,
+    PAGE_PAD,
+    TEXT,
+    TEXT_2,
+    TEXT_3,
+    font_mono,
+    font_ui,
+)
+from qtui.widgets import Bar, Btn, Card, LogPanel, StageRow
+
+class PipelinePage(QWidget):
+    """日语字幕 / 字幕翻译共用的单任务流水线页面模板。"""
+
+    browse_clicked = Signal()
+    primary_clicked = Signal()
+    open_folder_clicked = Signal()
+
+    def __init__(
+        self,
+        eyebrow: str,
+        title: str,
+        description: str,
+        stages: list[tuple[str, str]],
+        primary_text: str = "开始",
+        parent: QWidget | None = None,
+    ):
+        super().__init__(parent)
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.setStyleSheet(f"background-color: {BG};")
+
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+
+        scroll = QScrollArea(self)
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setStyleSheet("QScrollArea { background: transparent; border: none; }")
+        outer.addWidget(scroll)
+
+        container = QWidget()
+        container.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        container.setStyleSheet(f"background-color: {BG};")
+        scroll.setWidget(container)
+
+        root = QVBoxLayout(container)
+        root.setContentsMargins(PAGE_PAD, 24, PAGE_PAD, 24)
+        root.setSpacing(0)
+
+        # 1) 页头
+        lbl_eyebrow = QLabel(eyebrow.upper(), container)
+        lbl_eyebrow.setFont(font_mono(8, letter_spacing=1.0))
+        lbl_eyebrow.setStyleSheet(f"color: {TEXT_3}; background: transparent;")
+        root.addWidget(lbl_eyebrow)
+
+        root.addSpacing(6)
+
+        lbl_title = QLabel(title, container)
+        lbl_title.setFont(font_ui(20, bold=True))
+        lbl_title.setStyleSheet(f"color: {TEXT}; background: transparent;")
+        root.addWidget(lbl_title)
+
+        root.addSpacing(6)
+
+        lbl_desc = QLabel(description, container)
+        lbl_desc.setFont(font_ui(9))
+        lbl_desc.setStyleSheet(f"color: {TEXT_2}; background: transparent;")
+        root.addWidget(lbl_desc)
+
+        # 2) SOURCE 小节
+        root.addSpacing(22)
+        lbl_source_sec = QLabel("SOURCE", container)
+        lbl_source_sec.setFont(font_mono(8, letter_spacing=1.0))
+        lbl_source_sec.setStyleSheet(f"color: {TEXT_3}; background: transparent;")
+        root.addWidget(lbl_source_sec)
+
+        root.addSpacing(8)
+
+        self.source_card = Card(container)
+        self.source_card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.source_card.body.setContentsMargins(14, 12, 14, 12)
+        self.source_card.body.setSpacing(0)
+
+        src_row = QHBoxLayout()
+        src_row.setContentsMargins(0, 0, 0, 0)
+        src_row.setSpacing(12)
+
+        src_info = QVBoxLayout()
+        src_info.setContentsMargins(0, 0, 0, 0)
+        src_info.setSpacing(3)
+
+        self.source_name = QLabel("未选择视频文件", self.source_card)
+        self.source_name.setFont(font_ui(10))
+        self.source_name.setStyleSheet(f"color: {TEXT_2}; background: transparent;")
+        src_info.addWidget(self.source_name)
+
+        src_formats = QLabel("MP4 · MKV · MOV · AVI · WEBM", self.source_card)
+        src_formats.setFont(font_ui(8))
+        src_formats.setStyleSheet(f"color: {TEXT_3}; background: transparent;")
+        src_info.addWidget(src_formats)
+
+        src_row.addLayout(src_info, 1)
+
+        self.browse_button = Btn("浏览", style="standard", height=30, padx=14, parent=self.source_card)
+        self.browse_button.clicked.connect(self.browse_clicked.emit)
+        src_row.addWidget(self.browse_button, 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+
+        self.source_card.body.addLayout(src_row)
+        root.addWidget(self.source_card)
+
+        # 3) PIPELINE 小节
+        root.addSpacing(18)
+
+        pipe_hdr = QHBoxLayout()
+        pipe_hdr.setContentsMargins(0, 0, 0, 0)
+        pipe_hdr.setSpacing(8)
+
+        lbl_pipe_sec = QLabel("PIPELINE", container)
+        lbl_pipe_sec.setFont(font_mono(8, letter_spacing=1.0))
+        lbl_pipe_sec.setStyleSheet(f"color: {TEXT_3}; background: transparent;")
+        pipe_hdr.addWidget(lbl_pipe_sec, 1, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+
+        lbl_stage_count = QLabel(f"{len(stages)} STAGES", container)
+        lbl_stage_count.setFont(font_mono(8))
+        lbl_stage_count.setStyleSheet(f"color: {TEXT_3}; background: transparent;")
+        pipe_hdr.addWidget(lbl_stage_count, 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+
+        root.addLayout(pipe_hdr)
+        root.addSpacing(8)
+
+        pipe_card = Card(container)
+        pipe_card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        pipe_card.body.setContentsMargins(14, 10, 14, 10)
+        pipe_card.body.setSpacing(2)
+
+        self.stage_rows: list[StageRow] = []
+        for idx, (en_name, zh_desc) in enumerate(stages, start=1):
+            row_w = StageRow(f"{idx:02d}", en_name, zh_desc, parent=pipe_card)
+            pipe_card.body.addWidget(row_w)
+            self.stage_rows.append(row_w)
+
+        root.addWidget(pipe_card)
+
+        # 4) PROGRESS 小节
+        root.addSpacing(18)
+
+        lbl_prog_sec = QLabel("PROGRESS", container)
+        lbl_prog_sec.setFont(font_mono(8, letter_spacing=1.0))
+        lbl_prog_sec.setStyleSheet(f"color: {TEXT_3}; background: transparent;")
+        root.addWidget(lbl_prog_sec)
+
+        root.addSpacing(8)
+
+        prog_card = Card(container)
+        prog_card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        prog_card.body.setContentsMargins(14, 12, 14, 12)
+        prog_card.body.setSpacing(0)
+
+        self.progress = Bar(height=4, parent=prog_card)
+        prog_card.body.addWidget(self.progress)
+
+        prog_card.body.addSpacing(8)
+
+        prog_status_row = QHBoxLayout()
+        prog_status_row.setContentsMargins(0, 0, 0, 0)
+        prog_status_row.setSpacing(8)
+
+        self.progress_text = QLabel("等待开始", prog_card)
+        self.progress_text.setFont(font_ui(9))
+        self.progress_text.setStyleSheet(f"color: {TEXT_3}; background: transparent;")
+        prog_status_row.addWidget(
+            self.progress_text, 1, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
+        )
+
+        self.progress_value = QLabel("0%", prog_card)
+        self.progress_value.setFont(font_mono(8, bold=True))
+        self.progress_value.setStyleSheet(f"color: {ACCENT}; background: transparent;")
+        prog_status_row.addWidget(
+            self.progress_value, 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+        )
+
+        prog_card.body.addLayout(prog_status_row)
+        root.addWidget(prog_card)
+
+        # 5) 操作栏
+        root.addSpacing(16)
+
+        action_row = QHBoxLayout()
+        action_row.setContentsMargins(0, 0, 0, 0)
+        action_row.setSpacing(8)
+
+        lbl_shortcut = QLabel("CTRL + ENTER", container)
+        lbl_shortcut.setFont(font_mono(8))
+        lbl_shortcut.setStyleSheet(f"color: {TEXT_3}; background: transparent;")
+        action_row.addWidget(lbl_shortcut, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        lbl_shortcut_hint = QLabel("快速开始", container)
+        lbl_shortcut_hint.setFont(font_ui(8))
+        lbl_shortcut_hint.setStyleSheet(f"color: {TEXT_3}; background: transparent;")
+        action_row.addWidget(lbl_shortcut_hint, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        action_row.addStretch(1)
+
+        self.open_button = Btn("打开输出目录", style="standard", height=32, padx=14, parent=container)
+        self.open_button.clicked.connect(self.open_folder_clicked.emit)
+        action_row.addWidget(self.open_button, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        self.primary_button = Btn(primary_text, style="accent", height=32, padx=18, parent=container)
+        self.primary_button.clicked.connect(self.primary_clicked.emit)
+        action_row.addWidget(self.primary_button, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        root.addLayout(action_row)
+
+        # 6) 日志区
+        root.addSpacing(18)
+        self.log_panel = LogPanel("OUTPUT", parent=container)
+        root.addWidget(self.log_panel)
+
+        # 7) 底部弹性空白
+        root.addStretch(1)
+
+        shortcut = QShortcut(QKeySequence("Ctrl+Return"), self)
+        shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        shortcut.activated.connect(self._on_shortcut_start)
+
+        self._has_file = False
+        self.set_state("idle")
+
+    def _on_shortcut_start(self) -> None:
+        if self.primary_button.isEnabled():
+            self.primary_clicked.emit()
+
+    def set_file(self, name: str) -> None:
+        clean = (name or "").strip()
+        if clean:
+            self._has_file = True
+            self.source_name.setText(clean)
+            self.source_name.setStyleSheet(f"color: {TEXT}; background: transparent;")
+        else:
+            self._has_file = False
+            self.source_name.setText("未选择视频文件")
+            self.source_name.setStyleSheet(f"color: {TEXT_2}; background: transparent;")
+        if self.primary_button.isEnabled() or not self._has_file:
+            self.primary_button.set_state("normal" if self._has_file else "disabled")
+
+    def set_state(self, state: str) -> None:
+        if state == "running":
+            self.browse_button.set_state("disabled")
+            self.primary_button.set_state("busy")
+            self.open_button.set_state("disabled")
+        elif state in ("done", "error"):
+            self.browse_button.set_state("normal")
+            self.primary_button.set_state("normal" if self._has_file else "disabled")
+            self.open_button.set_state("normal")
+        else:  # idle
+            self.browse_button.set_state("normal")
+            self.primary_button.set_state("normal" if self._has_file else "disabled")
+            self.open_button.set_state("normal")

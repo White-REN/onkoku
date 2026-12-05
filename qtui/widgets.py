@@ -85,6 +85,7 @@ class Btn(QPushButton):
         self._style_kind = style
         self._state = "normal"
         self._base_text = text
+        self._padx = padx
         self._hovered = False
         self._pressed = False
 
@@ -96,10 +97,21 @@ class Btn(QPushButton):
 
         self._update_min_width(text, padx, height)
 
+    def sizeHint(self):
+        """按钮宽度按文字实测。
+
+        不覆写的话走 QPushButton 的默认 sizeHint，它按平台样式算，和我们的
+        字体不一致，居中绘制时最后一个字会被省略号吃掉。
+        """
+        fm = self.fontMetrics()
+        width = fm.horizontalAdvance(self._base_text) + self._padx * 2 + 10
+        return QSize(max(self.height(), width), self.height() if self.height() else 32)
+
     def _update_min_width(self, text: str, padx: int = 14, height: int | None = None) -> None:
         h = height if height is not None else self.height()
         fm = self.fontMetrics()
-        self.setMinimumWidth(max(h, fm.horizontalAdvance(text) + padx * 2))
+        # +6 的余量：不同字号/缩放下 advance 会算得偏紧，右侧最后一个字常被切
+        self.setMinimumWidth(max(h, fm.horizontalAdvance(text) + padx * 2 + 6))
 
     def setText(self, text: str) -> None:
         self._base_text = text
@@ -117,7 +129,8 @@ class Btn(QPushButton):
             self.setCursor(Qt.CursorShape.PointingHandCursor)
             self._update_min_width(self._base_text)
         elif state == "busy":
-            busy_label = f"{self._base_text}…"
+            # 忙碌时保留原文、只靠颜色变暗，拼省略号会被误读成「文字被截断」
+            busy_label = self._base_text
             super().setText(busy_label)
             self.setEnabled(False)
             self.setCursor(Qt.CursorShape.ArrowCursor)
@@ -737,3 +750,145 @@ class Segmented(QWidget):
             painter.setPen(fg)
             cell_rect = QRectF(inner_x + i * item_w, 0.0, item_w, h)
             painter.drawText(cell_rect, Qt.AlignmentFlag.AlignCenter, label)
+
+
+from PySide6.QtCore import QSize, Qt
+from PySide6.QtGui import QTextCursor
+from PySide6.QtWidgets import (
+    QFrame,
+    QLabel,
+    QPlainTextEdit,
+    QSizePolicy,
+    QVBoxLayout,
+    QWidget,
+)
+from qtui.theme import (
+    ACCENT,
+    LAYER,
+    TEXT_2,
+    TEXT_3,
+    font_mono,
+)
+
+class LogPanel(QWidget):
+    """日志输出面板：顶部大写标题 + 下方自动滚动只读日志框。"""
+
+    def __init__(self, title: str = "OUTPUT", parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(6)
+
+        self._title = QLabel(title, self)
+        self._title.setFont(font_mono(8, letter_spacing=1.0))
+        self._title.setStyleSheet(f"color: {TEXT_3}; background: transparent;")
+        root.addWidget(self._title)
+
+        self._view = QPlainTextEdit(self)
+        self._view.setReadOnly(True)
+        self._view.setFont(font_mono(8))
+        self._view.setMinimumHeight(160)
+        self._view.setFrameShape(QFrame.Shape.NoFrame)
+        self._view.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self._view.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self._view.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        self._view.setStyleSheet(f"""
+            QPlainTextEdit {{
+                background-color: {LAYER};
+                color: {TEXT_2};
+                border: none;
+                border-radius: 8px;
+                padding: 10px;
+                selection-background-color: {ACCENT};
+                selection-color: #0a0a0a;
+            }}
+        """)
+        root.addWidget(self._view, 1)
+
+    def append(self, text: str) -> None:
+        self._view.appendPlainText(text)
+        self._view.moveCursor(QTextCursor.MoveOperation.End)
+        sb = self._view.verticalScrollBar()
+        if sb is not None:
+            sb.setValue(sb.maximum())
+
+    def clear(self) -> None:
+        self._view.clear()
+
+
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QSizePolicy, QWidget
+
+from qtui.theme import (
+    ACCENT,
+    DANGER,
+    TEXT_2,
+    TEXT_3,
+    font_mono,
+    font_ui,
+)
+
+class StageRow(QWidget):
+    """流水线阶段行，固定高度 32px。"""
+
+    _STATE_MAP = {
+        "pending": (TEXT_3, "等待"),
+        "running": (ACCENT, "进行中"),
+        "done": (ACCENT, "完成"),
+        "error": (DANGER, "失败"),
+    }
+
+    def __init__(
+        self,
+        index: str,
+        name: str,
+        desc: str | None = None,
+        parent: QWidget | None = None,
+    ):
+        super().__init__(parent)
+        self.setFixedHeight(32)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+
+        row = QHBoxLayout(self)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(0)
+
+        self._index = QLabel(index, self)
+        self._index.setFixedWidth(24)
+        self._index.setFont(font_mono(8))
+        self._index.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        self._index.setStyleSheet(f"color: {TEXT_3}; background: transparent;")
+        row.addWidget(self._index, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        self._name = QLabel(name, self)
+        self._name.setFont(font_ui(9))
+        self._name.setStyleSheet(f"color: {TEXT_2}; background: transparent;")
+        row.addWidget(self._name, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        self._desc = QLabel(desc or "", self)
+        self._desc.setFont(font_ui(8))
+        self._desc.setStyleSheet(f"color: {TEXT_3}; background: transparent;")
+        self._desc.setVisible(bool(desc))
+        if desc:
+            row.addSpacing(8)
+        row.addWidget(self._desc, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        row.addStretch(1)
+
+        self._status = QLabel("等待", self)
+        self._status.setFont(font_mono(8))
+        self._status.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        self._status.setStyleSheet(f"color: {TEXT_3}; background: transparent;")
+        row.addWidget(self._status, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        self.set_state("pending")
+
+    def set_state(self, state: str, text: str | None = None) -> None:
+        color_hex, default_text = self._STATE_MAP.get(state, (TEXT_3, state))
+        self._status.setText(text if text is not None else default_text)
+        self._status.setStyleSheet(f"color: {color_hex}; background: transparent;")

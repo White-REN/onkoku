@@ -88,8 +88,29 @@ def main() -> int:
     target = pathlib.Path(args.target)
     current = target.read_text(encoding="utf-8") if target.exists() else ""
 
-    known = set(current.splitlines())
-    fresh_imports = [line for line in imports if line not in known]
+    # 按「整条 import 语句」去重：之前按行比对，`)` 这种行在文件里早就存在，
+    # 会被当成重复丢掉，留下一个没闭合的括号
+    def statements(lines: list[str]) -> list[str]:
+        result, buffer, depth = [], [], 0
+
+        for line in lines:
+            buffer.append(line)
+            depth += line.count("(") - line.count(")")
+            if depth <= 0:
+                result.append("\n".join(buffer))
+                buffer, depth = [], 0
+
+        if buffer:
+            result.append("\n".join(buffer))
+
+        return result
+
+    known_text = "\n".join(current.splitlines())
+    fresh = [
+        block for block in statements(imports)
+        if " ".join(block.split()) not in " ".join(known_text.split())
+    ]
+    fresh_imports = [line for block in fresh for line in block.splitlines()]
 
     piece = ""
     if fresh_imports:
