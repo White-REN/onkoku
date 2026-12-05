@@ -899,3 +899,18 @@ Tk 能给的帧率上限约 11 FPS。已做的优化：
 
 工具链上的三个坑都记在 tools/ 的注释里：跨行 import 的分类、残留的
 "Python" 标签行、以及 Gemini 长文件分块导致的类体断裂（对策：一次只要一个类）。
+
+## 2026-12-05 工作台页迁完
+
+- `qtui/layout.py`：Section / Row 两个布局辅助
+- `qtui/widgets.py`：补 Chip / Tile
+- `qtui/home.py`：HomeCard（流水线入口卡）+ HomePage（页头、横幅、两卡、页脚）
+
+两处需要手改的地方：
+
+1. HomePage 原本 `from qtui.widgets import ... HomeCard`，但 HomeCard 在 home.py 里，
+   造成自引用 → 改成只从 widgets 取 Bar/Btn/Card
+2. 两张卡原本纵向 Expanding，被拉到 450px 高、中间大片空白 → 改 Preferred +
+   最小高度 300，剩余空间用 addStretch 吃掉（和 Tk 版一致）
+
+截图核对：页头三层文字、横幅进度条 46%、两卡小节对齐、页脚版权/引擎信息。

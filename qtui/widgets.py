@@ -502,3 +502,94 @@ class NavItem(QWidget):
             Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
             self._title,
         )
+
+
+from PySide6.QtCore import QRectF, QSize, Qt
+from PySide6.QtGui import QColor, QPainter, QPen
+from PySide6.QtWidgets import QSizePolicy, QWidget
+from qtui.theme import LAYER_ALT, STROKE, TEXT_3, font_mono
+
+class Chip(QWidget):
+    """小标签：圆角 5px，自适应文字宽度，高度 20。"""
+
+    def __init__(
+        self,
+        text: str = "",
+        outline: bool = False,
+        parent: QWidget | None = None,
+    ):
+        super().__init__(parent)
+        self._text = text
+        self._outline = outline
+        self._pad_x = 8
+
+        self.setFixedHeight(20)
+        self.setFont(font_mono(8))
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        self.updateGeometry()
+
+    def set_text(self, text: str) -> None:
+        if self._text != text:
+            self._text = text
+            self.updateGeometry()
+            self.update()
+
+    def sizeHint(self) -> QSize:
+        fm = self.fontMetrics()
+        w = fm.horizontalAdvance(self._text) + self._pad_x * 2
+        return QSize(max(20, w), 20)
+
+    def paintEvent(self, _event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+
+        rect = QRectF(self.rect())
+        if self._outline:
+            rect = rect.adjusted(0.5, 0.5, -0.5, -0.5)
+            painter.setPen(QPen(QColor(STROKE), 1.0))
+        else:
+            painter.setPen(Qt.PenStyle.NoPen)
+
+        painter.setBrush(QColor(LAYER_ALT))
+        painter.drawRoundedRect(rect, 5.0, 5.0)
+
+        painter.setFont(self.font())
+        painter.setPen(QColor(TEXT_3))
+        painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, self._text)
+
+
+
+from PySide6.QtCore import QRectF, Qt
+from PySide6.QtGui import QColor, QPainter
+from PySide6.QtWidgets import QWidget
+
+from qtui.theme import ACCENT, LAYER_ALT, font_mono
+
+class Tile(QWidget):
+    """卡片左上角的方块图标：40x40，圆角 8px。"""
+
+    def __init__(self, text: str = "", parent: QWidget | None = None):
+        super().__init__(parent)
+        self._text = text
+
+        self.setFixedSize(40, 40)
+        self.setFont(font_mono(10, bold=True))
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+
+    def set_text(self, text: str) -> None:
+        if self._text != text:
+            self._text = text
+            self.update()
+
+    def paintEvent(self, _event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(LAYER_ALT))
+        painter.drawRoundedRect(QRectF(0.0, 0.0, 40.0, 40.0), 8.0, 8.0)
+
+        painter.setFont(self.font())
+        painter.setPen(QColor(ACCENT))
+        painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, self._text)
