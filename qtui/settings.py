@@ -57,37 +57,38 @@ def build_hardware_card(parent=None) -> Card:
         lbl.setFixedHeight(h_row)
         return lbl
 
-    grid_wrap = QHBoxLayout()
-    grid_wrap.setContentsMargins(0, 0, 0, 0)
-    grid_wrap.setSpacing(0)
-
+    # 单列五行的键值：显卡 / 显存 / 处理器 / 内存 / 后端
     grid = QGridLayout()
     grid.setContentsMargins(0, 0, 0, 0)
     grid.setHorizontalSpacing(0)
     grid.setVerticalSpacing(6)
-    grid.setColumnMinimumWidth(2, 32)
 
     card.device_value = _make_val("NVIDIA GeForce RTX 4060")
     card.vram_value = _make_val("8 GB · 当前可用 6.2 GB")
-    card.backend_value = _make_val("cuda0")
     card.cpu_value = _make_val("AMD Ryzen 7 7800X3D")
     card.ram_value = _make_val("32 GB · 当前可用 18.4 GB")
+    card.backend_value = _make_val("cuda0")
 
-    grid.addWidget(_make_key("显卡"), 0, 0)
-    grid.addWidget(card.device_value, 0, 1)
-    grid.addWidget(_make_key("显存"), 1, 0)
-    grid.addWidget(card.vram_value, 1, 1)
-    grid.addWidget(_make_key("后端"), 2, 0)
-    grid.addWidget(card.backend_value, 2, 1)
+    rows = (
+        ("显卡", card.device_value),
+        ("显存", card.vram_value),
+        ("处理器", card.cpu_value),
+        ("内存", card.ram_value),
+        ("后端", card.backend_value),
+    )
 
-    grid.addWidget(_make_key("处理器"), 0, 3)
-    grid.addWidget(card.cpu_value, 0, 4)
-    grid.addWidget(_make_key("内存"), 1, 3)
-    grid.addWidget(card.ram_value, 1, 4)
+    for index, (label, value) in enumerate(rows):
+        grid.addWidget(_make_key(label), index, 0)
+        grid.addWidget(value, index, 1)
 
-    grid_wrap.addLayout(grid)
-    grid_wrap.addStretch(1)
-    body.addLayout(grid_wrap)
+    grid.setColumnStretch(1, 1)
+
+    wrap = QHBoxLayout()
+    wrap.setContentsMargins(0, 0, 0, 0)
+    wrap.setSpacing(0)
+    wrap.addLayout(grid)
+    wrap.addStretch(1)
+    body.addLayout(wrap)
 
     body.addSpacing(14)
     sep = QWidget(card)
