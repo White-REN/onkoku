@@ -91,6 +91,15 @@ class JobController(QObject):
 
     def _stream(self, name: str, command: list[str],
                 env_extra: dict[str, str] | None) -> None:
+        try:
+            self._stream_inner(name, command, env_extra)
+        finally:
+            # 任何路径（含 BaseException）都要把状态位放掉，
+            # 否则按钮会永久停在「取消」上
+            self._busy = False
+
+    def _stream_inner(self, name: str, command: list[str],
+                      env_extra: dict[str, str] | None) -> None:
         tail: list[str] = []
 
         env = os.environ.copy()

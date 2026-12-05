@@ -236,9 +236,12 @@ class PipelinePage(QWidget):
         # 7) 底部弹性空白
         root.addStretch(1)
 
-        shortcut = QShortcut(QKeySequence("Ctrl+Return"), self)
-        shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
-        shortcut.activated.connect(self._on_shortcut_start)
+        # 主键盘回车是 Return，小键盘回车是 Enter，两个都要绑，
+        # 否则界面上写着 CTRL + ENTER，用小键盘的人按了没反应
+        for sequence in ("Ctrl+Return", "Ctrl+Enter"):
+            shortcut = QShortcut(QKeySequence(sequence), self)
+            shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+            shortcut.activated.connect(self._on_shortcut_start)
 
         self._has_file = False
         self.set_state("idle")

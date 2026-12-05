@@ -153,6 +153,10 @@ class _JobPage(PipelinePage):
 
     def _on_primary(self) -> None:
         if self.controller.busy:
+            # 子进程真正退出要几百毫秒，这期间按钮还写着「取消」就会一直被点，
+            # 每次点都再补一刀 kill_tree。先把它置灰并改文案。
+            self.primary_button.setText("正在取消…")
+            self.primary_button.set_state("disabled")
             self.controller.cancel()
             return
 

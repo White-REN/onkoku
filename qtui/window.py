@@ -232,7 +232,9 @@ class MainWindow(QMainWindow):
 
             # 页面状态变化时同步侧边栏底部那个状态点
             if hasattr(page, "status_changed"):
-                page.status_changed = self._on_page_status
+                page.status_changed = (
+                    lambda state, key=key: self._on_page_status(key, state)
+                )
             self.pages[key] = page
 
         # 工作台的两张卡要能跳到对应页面
@@ -261,12 +263,7 @@ class MainWindow(QMainWindow):
             home.progress_status.setText(text)
 
         def on_status(state: str) -> None:
-            if state == "running":
-                self.status_dot.set("running")
-            elif state == "error":
-                self.status_dot.set("error")
-            else:
-                self.status_dot.set("ready")
+            self._set_job_state("oneshot", state)
 
         controller.progress.connect(on_progress)
         controller.status.connect(on_status)
@@ -289,9 +286,55 @@ class MainWindow(QMainWindow):
 
         home.start_clicked.connect(start)
 
-    def _on_page_status(self, state: str) -> None:
-        self.status_dot.set("running" if state == "running" else
-                        "error" if state == "error" else "ready")
+    def _on_page_status(self, key: str, state: str) -> None:
+        self._set_job_state(key, state)
+
+    def _set_job_state(self, key: str, state: str) -> None:
+        """侧边栏状态点是三个任务共用的，不能各自往上面写。
+
+        以前谁后结束谁覆盖：日语页跑着任务时去工作台点一下一键出片，
+        RUNNING 会被直接压成 READY。这里按聚合规则算：
+        任一任务在跑 → running；否则任一报错 → error；其余 ready。
+        """
+        jobs = getattr(self, "_job_states", None)
+
+        if jobs is None:
+            jobs = self._job_states = {}
+
+        jobs[key] = state
+
+        if any(value == "running" for value in jobs.values()):
+            self.status_dot.set("running")
+        elif any(value == "error" for value in jobs.values()):
+            self.status_dot.set("error")
+        else:
+            self.status_dot.set("ready")
+
+    def closeEvent(self, event) -> None:
+        """关窗前把还在跑的任务连同子进程一起收掉。
+
+        工作线程是 daemon，进程一退就没了，但它拉起的 main.py / llama-server /
+        ffmpeg 不会跟着退出，会继续占着显存。
+        """
+        controllers = []
+
+        home = self.pages.get("home")
+        if home is not None and hasattr(home, "oneshot"):
+            controllers.append(home.oneshot)
+
+        for key in ("japanese", "translate"):
+            page = self.pages.get(key)
+            if page is not None and hasattr(page, "controller"):
+                controllers.append(page.controller)
+
+        for controller in controllers:
+            try:
+                if controller.busy:
+                    controller.cancel()
+            except Exception:
+                pass
+
+        super().closeEvent(event)
 
     def goto(self, key: str) -> None:
         if key not in self._nav_items:

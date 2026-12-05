@@ -984,3 +984,20 @@ Tk 能给的帧率上限约 11 FPS。已做的优化：
 
 冒烟：一键出片假任务 0→50%→100%、状态点 RUNNING→READY、
 四页装配、入口 create_app 起窗 1200x840 全部通过。
+
+## 2026-12-05 Gemini 审查与修复
+
+让 Gemini 审了 controller / pages / window / config / app 五个文件，给了五条，
+核对后四条成立、一条待办：
+
+| 意见 | 核实 | 处理 |
+|---|---|---|
+| 三个控制器都往同一个状态点写，会互相覆盖 | 属实（window.py 两处 set） | 加 `_job_states` 聚合：任一 running→running，否则任一 error→error |
+| 关窗时子进程变孤儿（llama-server / ffmpeg 继续占显存） | 属实（无 closeEvent） | 补 `closeEvent` 遍历任务 cancel + kill_tree |
+| `_stream` 取消竞态、`_busy` 可能卡住 | 部分属实 | `_stream` 外层加 try/finally 兜底状态位 |
+| 点「取消」后按钮仍可点，会重复 kill | 属实 | 立即置为「正在取消…」+ disabled |
+| Ctrl+Enter 与 Ctrl+Return 是两个键 | 属实（只绑了 Return） | 两个都绑 |
+
+**待办（Gemini 提的第五条延伸）**：设置页的硬件探测（nvidia-smi / 版本查询）
+千万别在 `SettingsPage.__init__` 里同步做，点开设置会卡 300~500ms。
+现在卡片里还是占位值，接真实探测时必须走后台 + 信号回填。
