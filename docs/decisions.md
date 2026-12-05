@@ -1082,3 +1082,17 @@ Tk 能给的帧率上限约 11 FPS。已做的优化：
 差点以为是接线错了。
 
 验证：初值回填 → 切 API 显示 → 三个输入框落盘 → 切回隐藏，全部通过。
+
+## 2026-12-05 构建并安装 2.7.0（Qt 版）
+
+- 构建：`python build.py`，5 分 19 秒（Inno 压缩 260s），
+  产出 `installer/output/Onkoku-2.7.0-Setup.exe` 907 MB
+- 安装：`/VERYSILENT /SUPPRESSMSGBOXES /NORESTART`，退出码 0
+  安装目录 `%LOCALAPPDATA%\Programs\Onkoku`，1563 MB（含 runtime 与 whisper 模型）
+- 启动验证：窗口标题 Onkoku，加载 `Qt6Core/Qt6Widgets/Qt6Gui`，
+  **Tcl 模块数 0** —— 确认安装版跑的是 Qt 界面
+- 安装目录内 `runtime\ffmpeg\ffmpeg.exe`、`models\ggml-ja-1.5b-q4_0.bin` 均在，
+  资源随包分发正确
+
+构建前的旧产物移到了 `../_dist_backup/`（两份，各约 340MB），
+按删除策略没有自动清理，需要时手动删。
