@@ -1153,3 +1153,19 @@ Tk 能给的帧率上限约 11 FPS。已做的优化：
 - 提示词里带反引号时，bash 会当成命令执行（`self.body: command not found`），
   消息被截断。改为把提示词写进文件再用 `"$(cat file)"` 传参
 - 之后 Gemini 直接 `ERR_CONNECTION_CLOSED`，重试两次仍失败 → 剩下的 API 对齐自己做
+
+## 2026-12-05 Gemini 二次审核（本轮 diff）
+
+给了 591 行 diff，Gemini 找到 1 个真 bug + 4 条建议，处理如下：
+
+| 意见 | 核实 | 处理 |
+|---|---|---|
+| 运行库状态恒为 OK | **属实，我自己写的 bug**：`zip(chips, ("FFMPEG",...))` 拿字符串当真值，非空恒 True | 改为读 `data["runtime"]` 字典；用不存在路径实测 → MISSING |
+| 打开目录可能重复连接 | 当前只调一次，但防御便宜 | 加 `_open_dir_wired` 标记 |
+| 未知状态回退成 IDLE | 属实 | 恢复 `(state.upper(), TEXT_3)` |
+| detect_ram 非 Windows 崩 | 有 try 兜底，但语义不清 | 加 `sys.platform != "win32"` 提前返回 |
+| 去掉 Fixed 策略可能被拉长 | 页面尾部有 addStretch，暂不出问题 | 仍补回 Fixed，和其他卡一致 |
+| QFrame 未使用 / sep 缺 WA_StyledBackground | 属实 | 后者已补（QFrame 仍被别处使用，保留） |
+| 文件中间残留 theme 导入 | 8 个块 | 用 AST 删掉 7 个 |
+
+改完五模块导入正常，四页截图无回归。

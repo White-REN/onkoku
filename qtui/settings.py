@@ -33,6 +33,9 @@ from qtui.theme import (
 from qtui.widgets import SectionHeading, Btn, Card, Chip, Segmented
 def build_hardware_card(parent=None) -> Card:
     card = Card(parent=parent)
+    # 竖直方向固定：父级如果没有 addStretch，卡片会被拉长、行距显得很空
+    card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+
     body = card.body
     body.setContentsMargins(16, 14, 16, 14)
     body.setSpacing(0)
@@ -93,6 +96,7 @@ def build_hardware_card(parent=None) -> Card:
     body.addSpacing(14)
     sep = QWidget(card)
     sep.setFixedHeight(1)
+    sep.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
     sep.setStyleSheet(f"background: {STROKE_SOFT};")
     body.addWidget(sep)
     body.addSpacing(12)

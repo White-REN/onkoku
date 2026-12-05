@@ -85,6 +85,11 @@ def detect_ram() -> tuple[float, float]:
     except Exception:
         pass
 
+    import sys
+
+    if sys.platform != "win32":
+        return 0.0, 0.0
+
     try:
         import ctypes
 
@@ -369,7 +374,11 @@ def _probe_hardware(page) -> None:
                 "%.0f GB  ·  当前可用 %.1f GB" % (total_ram, free_ram)
             )
 
-        for chip, ok in zip(card.runtime_chips, ("FFMPEG", "WHISPER", "LLAMA")):
+        # 之前这里 zip 的是字符串元组，非空字符串恒为真 → 永远显示 OK
+        runtime = data.get("runtime", {})
+
+        for chip, key in zip(card.runtime_chips, ("FFMPEG", "WHISPER", "LLAMA")):
+            ok = bool(runtime.get(key, False))
             chip.set_text("OK" if ok else "MISSING")
             chip.set_color(ACCENT if ok else DANGER)
 
@@ -386,7 +395,8 @@ def _wire_open_folder(card) -> None:
     """「打开目录」按钮：之前只建了控件没连信号，点了没反应。"""
     button = getattr(card, "open_dir_btn", None)
 
-    if button is None:
+    if button is None or getattr(button, "_open_dir_wired", False):
         return
 
+    button._open_dir_wired = True
     button.clicked.connect(models_setup.open_folder)

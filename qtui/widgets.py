@@ -537,7 +537,6 @@ class NavItem(QWidget):
         )
 
 
-from qtui.theme import LAYER_ALT, STROKE, TEXT_3, font_mono
 
 class Chip(QWidget):
     """小标签：圆角 5px，自适应文字宽度，高度 20。"""
@@ -601,7 +600,6 @@ class Chip(QWidget):
 
 
 
-from qtui.theme import ACCENT, LAYER_ALT, font_mono
 
 class Tile(QWidget):
     """卡片左上角的方块图标：40x40，圆角 8px。"""
@@ -776,13 +774,6 @@ class Segmented(QWidget):
             painter.drawText(cell_rect, Qt.AlignmentFlag.AlignCenter, label)
 
 
-from qtui.theme import (
-    ACCENT,
-    LAYER,
-    TEXT_2,
-    TEXT_3,
-    font_mono,
-)
 
 class LogPanel(QWidget):
     """日志输出面板：顶部大写标题 + 下方自动滚动只读日志框。"""
@@ -839,14 +830,6 @@ class LogPanel(QWidget):
 
 
 
-from qtui.theme import (
-    ACCENT,
-    DANGER,
-    TEXT_2,
-    TEXT_3,
-    font_mono,
-    font_ui,
-)
 
 class StageRow(QWidget):
     """流水线阶段行，固定高度 32px。"""
@@ -910,7 +893,6 @@ class StageRow(QWidget):
         self._status.setStyleSheet(f"color: {color_hex}; background: transparent;")
 
 
-from qtui.theme import ACCENT, DANGER, TEXT, TEXT_3, font_mono, font_ui
 from qtui.widgets import Bar, Card
 
 def _set_fg(label: QLabel, color: str) -> None:
@@ -992,7 +974,8 @@ class StatusCard(Card):
         body.addWidget(self.step_label)
 
     def set_status(self, state: str, text: str | None = None, progress: float | None = None) -> None:
-        label, color = self._STATE_MAP.get(state, ("IDLE", TEXT_3))
+        # 未知状态保持可读性：至少把传入的状态原样大写显示出来
+        label, color = self._STATE_MAP.get(state, (str(state).upper(), TEXT_3))
         self.state_label.setText(label)
         self.state_label.setStyleSheet(f"color: {color}; background: transparent;")
         if text is not None:
@@ -1004,7 +987,6 @@ class StatusCard(Card):
 
 
 import paths
-from qtui.theme import ACCENT, LAYER_ALT, font_mono
 
 class BrandLogo(QWidget):
     """侧边栏左上角品牌图标，固定 32x32。"""
@@ -1046,7 +1028,6 @@ class BrandLogo(QWidget):
 
 
 
-from qtui.theme import ACCENT, TEXT_3, font_mono
 
 class SectionHeading(QWidget):
     """分组标题行，固定高度 16。"""
