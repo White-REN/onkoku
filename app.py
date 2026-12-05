@@ -108,6 +108,11 @@ def main():
         except BaseException:
             traceback.print_exc()
 
+            # 打包版没有收集 tkinter（PyInstaller 只跟着 app.py 的静态导入走），
+            # 在这里回退只会再抛一次 ModuleNotFoundError，干脆不装样子。
+            if getattr(sys, "frozen", False):
+                return 1
+
             import gui
 
             gui.Onkoku().mainloop()

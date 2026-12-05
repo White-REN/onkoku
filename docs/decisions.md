@@ -1027,3 +1027,25 @@ Tk 能给的帧率上限约 11 FPS。已做的优化：
    正常机器上不会有这条，属于测试环境的保护机制
 
 `run-dev.bat` 改成启动 `app.py`（默认 Qt，失败自动回退 Tk）。
+
+## 2026-12-05 打包验证
+
+`python build.py`（PyInstaller + Inno Setup）成功：
+
+| 项 | 数值 |
+|---|---|
+| 用时 | 6 分 13 秒（Inno 压缩占 301s） |
+| 安装包 | Onkoku-2.7.0-Setup.exe，907 MB |
+| 解包目录 | dist/Onkoku，339 MB |
+| Qt 插件 | `_internal/PySide6/plugins/platforms/qwindows.dll` 存在 |
+
+启动验证：exe 起窗、标题 Onkoku、78 MB 内存；加载模块
+`Qt6Core / Qt6Widgets / Qt6Gui`，**无 Tcl/Tk** —— 确认走的是新界面，
+不是 Tk 回退。
+
+发现一处隐患并修掉：PyInstaller 只跟静态导入，tkinter 没进包，
+`app.py` 的 Tk 回退在打包版里必然再抛 ModuleNotFoundError。
+改成 `sys.frozen` 时不装样子、直接返回 1。
+
+注意：当前已生成的安装包是这次修改**之前**的产物，功能不受影响
+（只走错误路径），下次构建才带上。
