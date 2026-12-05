@@ -30,7 +30,7 @@ from qtui.theme import (
     font_mono,
     font_ui,
 )
-from qtui.widgets import SectionHeading, Btn, Card, Chip, Segmented
+from qtui.widgets import ModelList, SectionHeading, Btn, Card, Chip, Segmented
 def build_hardware_card(parent=None) -> Card:
     card = Card(parent=parent)
     # 竖直方向固定：父级如果没有 addStretch，卡片会被拉长、行距显得很空
@@ -221,6 +221,7 @@ class _ModelCard(Card):
     """翻译引擎卡片：支持本地 GGUF 模型选择与远程 API 参数切换。"""
 
     model_selected = Signal(int)
+    action_clicked = Signal()
     api_changed = Signal()
 
     def __init__(self, parent: QWidget | None = None):
@@ -276,46 +277,17 @@ class _ModelCard(Card):
         local_layout.setContentsMargins(0, 0, 0, 0)
         local_layout.setSpacing(0)
 
-        model_specs = [
-            ("日译中 7B", "Q5_K_M · 4.4 GB", "就绪", True),
-            ("日译中 14B", "Q4_K_M · 7.9 GB", "未下载", False),
-        ]
-        self.model_rows: list[dict] = []
+        # 模型列表：三档量化，行内容由 settings_data 按真实状态填
+        self.model_list = ModelList(page_local)
+        self.model_list.selected_changed.connect(self.model_selected.emit)
+        self.model_list.action_clicked.connect(self.action_clicked.emit)
+        local_layout.addWidget(self.model_list)
 
-        for idx, (m_name, m_detail, m_status, is_ready) in enumerate(model_specs):
-            if idx > 0:
-                local_layout.addSpacing(6)
+        # 兼容旧引用
+        self.model_rows = self.model_list.rows
+        self.total_label = self.model_list.footer_label
+        self.open_dir_btn = self.model_list.open_button
 
-            row_w = _ModelRow(idx, m_name, m_detail, m_status, is_ready, parent=page_local)
-            row_w.clicked.connect(self._on_row_clicked)
-            local_layout.addWidget(row_w)
-
-            self.model_rows.append(
-                {
-                    "row": row_w,
-                    "name": row_w.name,
-                    "detail": row_w.detail,
-                    "status": row_w.status,
-                    "button": row_w.button,
-                    "mark": row_w.mark,
-                }
-            )
-
-        local_layout.addSpacing(12)
-
-        bottom_row = QHBoxLayout()
-        bottom_row.setContentsMargins(0, 0, 0, 0)
-        bottom_row.setSpacing(12)
-
-        self.total_label = QLabel("模型总占用   12.3 GB", page_local)
-        self.total_label.setFont(font_ui(9))
-        self.total_label.setStyleSheet(f"color: {TEXT_3}; background: transparent;")
-        bottom_row.addWidget(self.total_label, 1, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
-
-        self.open_dir_btn = Btn("打开目录", style="standard", height=26, padx=12, parent=page_local)
-        bottom_row.addWidget(self.open_dir_btn, 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-
-        local_layout.addLayout(bottom_row)
         self.stack.addWidget(page_local)
 
         # 页 B：API 配置

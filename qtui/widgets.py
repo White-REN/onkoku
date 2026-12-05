@@ -1111,3 +1111,171 @@ class SectionHeading(QWidget):
                 Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
                 self._title,
             )
+
+
+class _ModelRow(QWidget):
+    """模型列表的一行：标记 / 标题 / 徽章 / 副标题 / 右侧大小。"""
+
+    clicked = Signal(int)
+
+    def __init__(self, index: int, data: dict, parent: QWidget | None = None):
+        super().__init__(parent)
+        self._index = index
+        self._selected = bool(data.get("selected"))
+
+        self.setFixedHeight(44)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self._apply_background()
+
+        row = QHBoxLayout(self)
+        row.setContentsMargins(10, 0, 12, 0)
+        row.setSpacing(8)
+
+        self.mark = QLabel(data.get("mark", "○"), self)
+        self.mark.setFont(font_mono(9))
+        self.mark.setFixedWidth(12)
+        row.addWidget(self.mark, 0, Qt.AlignmentFlag.AlignTop)
+
+        column = QVBoxLayout()
+        column.setContentsMargins(0, 0, 0, 0)
+        column.setSpacing(0)
+
+        head = QHBoxLayout()
+        head.setContentsMargins(0, 0, 0, 0)
+        head.setSpacing(8)
+
+        self.title = QLabel(data.get("label", ""), self)
+        self.title.setFont(font_ui(10, bold=True))
+        head.addWidget(self.title, 0, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+
+        badge_text = data.get("badge", "")
+        self.badge = QLabel(badge_text, self)
+        self.badge.setFont(font_mono(7, bold=True))
+        self.badge.setStyleSheet(
+            "color: %s; background: transparent;" % data.get("badge_color", TEXT_2)
+        )
+        self.badge.setVisible(bool(badge_text))
+        head.addWidget(self.badge, 0, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+
+        head.addStretch(1)
+        column.addLayout(head)
+
+        self.note = QLabel(data.get("note", ""), self)
+        self.note.setFont(font_mono(8))
+        self.note.setStyleSheet("color: %s; background: transparent;" % TEXT_3)
+        column.addWidget(self.note)
+
+        row.addLayout(column, 1)
+
+        self.size = QLabel(data.get("size", ""), self)
+        self.size.setFont(font_mono(8))
+        self.size.setStyleSheet("color: %s; background: transparent;" % TEXT_2)
+        row.addWidget(self.size, 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+
+        self.set_selected(self._selected)
+
+    def set_selected(self, selected: bool) -> None:
+        self._selected = selected
+        self.mark.setText("●" if selected else "○")
+        self.mark.setStyleSheet(
+            "color: %s; background: transparent;" % (ACCENT if selected else TEXT_3)
+        )
+        self.title.setStyleSheet(
+            "color: %s; background: transparent;" % (TEXT if selected else TEXT_2)
+        )
+        self._apply_background()
+
+    def _apply_background(self) -> None:
+        fill = LAYER_ALT if self._selected else LAYER
+        self.setStyleSheet("background: %s; border-radius: 6px;" % fill)
+
+    def mousePressEvent(self, event) -> None:
+        self.clicked.emit(self._index)
+        super().mousePressEvent(event)
+
+
+class ModelList(QWidget):
+    """模型选择列表：若干行 + 底部动作按钮。
+
+    只管显示与交互，不知道模型从哪来——数据由调用方通过 set_items 传入，
+    这样换数据源（本地目录 / 下载表）时界面不用改。
+    """
+
+    selected_changed = Signal(int)
+    action_clicked = Signal()
+    open_folder_clicked = Signal()
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
+
+        self._rows_layout = QVBoxLayout()
+        self._rows_layout.setContentsMargins(0, 0, 0, 0)
+        self._rows_layout.setSpacing(2)
+        root.addLayout(self._rows_layout)
+
+        root.addSpacing(12)
+
+        footer = QHBoxLayout()
+        footer.setContentsMargins(0, 0, 0, 0)
+        footer.setSpacing(8)
+
+        self.footer_label = QLabel("", self)
+        self.footer_label.setFont(font_ui(9))
+        self.footer_label.setStyleSheet("color: %s; background: transparent;" % TEXT_3)
+        footer.addWidget(self.footer_label, 1, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+
+        self.open_button = Btn("打开目录", style="standard", height=26, padx=12, parent=self)
+        self.open_button.clicked.connect(self.open_folder_clicked.emit)
+        footer.addWidget(self.open_button, 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+
+        self.action_button = Btn("下载", style="accent", height=26, padx=14, parent=self)
+        self.action_button.clicked.connect(self.action_clicked.emit)
+        footer.addWidget(self.action_button, 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+
+        root.addLayout(footer)
+
+        self.rows: list[_ModelRow] = []
+        self._current = -1
+
+    def set_items(self, items: list[dict]) -> None:
+        while self._rows_layout.count():
+            item = self._rows_layout.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.deleteLater()
+
+        self.rows = []
+
+        for index, data in enumerate(items):
+            row = _ModelRow(index, data, self)
+            row.clicked.connect(self._on_row_clicked)
+            self._rows_layout.addWidget(row)
+            self.rows.append(row)
+
+            if data.get("selected"):
+                self._current = index
+
+    def set_action(self, text: str, enabled: bool = True) -> None:
+        self.action_button.setText(text)
+        self.action_button.setEnabled(enabled)
+        self.action_button.set_state("normal" if enabled else "disabled")
+
+    def set_footer(self, text: str) -> None:
+        self.footer_label.setText(text)
+
+    def _on_row_clicked(self, index: int) -> None:
+        if index == self._current:
+            return
+
+        self._current = index
+
+        for row in self.rows:
+            row.set_selected(row._index == index)
+
+        self.selected_changed.emit(index)

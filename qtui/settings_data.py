@@ -135,9 +135,7 @@ def wire_settings_page(page) -> None:
     card = getattr(page, "model", None)
 
     if card is not None and hasattr(card, "model_rows"):
-        refresh_models(card)
-        wire_download(card)
-        _wire_open_folder(card)
+        fill_models(card)
 
     _probe_hardware(page)
 
@@ -227,113 +225,8 @@ def _wire_api_fields(card) -> None:
 # 模型列表：按真实文件填，缺的显示下载；点整行即选中
 # ------------------------------------------------------------
 
-def refresh_models(card) -> None:
-    """按目录里的实际文件刷新模型行，并标出当前选中的那个。"""
-    installed = models_setup.installed_models()
-
-    sizes = {}
-    try:
-        for path in Path(models_setup.target_dir()).glob("*.gguf"):
-            sizes[path.name] = path.stat().st_size
-    except Exception:
-        pass
-
-    active = config.read().get("translation", {}).get("model", "")
-    pending = models_setup.downloadable()
-    files = []
-
-    for index, row in enumerate(card.model_rows):
-        if index < len(installed):
-            name = installed[index]
-            files.append(name)
-            row["detail"].setText("%s · %s" % (name, human_size(sizes.get(name, 0))))
-            row["status"].setText("就绪")
-            row["status"].setVisible(True)
-            row["button"].setVisible(False)
-            row["target"] = None
-            row["file"] = name
-        else:
-            item = pending[index - len(installed)] if index - len(installed) < len(pending) else None
-            files.append("")
-            row["detail"].setText(item.get("name", "未下载") if item else "未下载")
-            row["status"].setVisible(False)
-            row["button"].setVisible(item is not None)
-            row["target"] = item
-            row["file"] = ""
-
-    # 配置里没记模型名，或记的那个已经不在目录里，就默认选第一个已装的
-    if (not active or active not in files) and files and files[0]:
-        active = files[0]
-        config.update("translation", model=active)
-
-    for row in card.model_rows:
-        selected = bool(row.get("file")) and row["file"] == active
-        mark = row.get("mark")
-
-        if mark is not None:
-            mark.setText("●" if selected else "○")
-            mark.setStyleSheet(
-                "color: %s; background: transparent;" % (ACCENT if selected else TEXT_3)
-            )
-
-        row["name"].setStyleSheet(
-            "color: %s; background: transparent;" % (TEXT if selected else TEXT_2)
-        )
-
-    if hasattr(card, "total_label"):
-        card.total_label.setText("模型总占用   %s" % human_size(sum(sizes.values())))
 
 
-def wire_download(card) -> None:
-    """接下载按钮与整行选中。"""
-    for row in card.model_rows:
-        button = row["button"]
-        row.setdefault("target", None)
-
-        def handler(_checked=False, row=row, button=button) -> None:
-            item = row.get("target")
-
-            if not item or not item.get("url"):
-                return
-
-            button.set_state("busy")
-            row["status"].setVisible(True)
-            row["status"].setText("0%")
-
-            def progress(percent, done, total) -> None:
-                row["status"].setText("%d%%" % round(percent * 100))
-
-            def work() -> None:
-                try:
-                    models_setup.download(item, on_progress=progress)
-                except Exception:
-                    row["status"].setText("失败")
-                    button.set_state("normal")
-                    return
-
-                button.set_state("normal")
-                refresh_models(card)
-
-            threading.Thread(target=work, daemon=True).start()
-
-        button.clicked.connect(handler)
-
-    def on_selected(index: int) -> None:
-        rows = card.model_rows
-
-        if not (0 <= index < len(rows)):
-            return
-
-        name = rows[index].get("file")
-
-        if not name:
-            return
-
-        config.update("translation", model=name)
-        refresh_models(card)
-
-    if hasattr(card, "model_selected"):
-        card.model_selected.connect(on_selected)
 
 
 # ------------------------------------------------------------
@@ -382,6 +275,12 @@ def _probe_hardware(page) -> None:
             chip.set_text("OK" if ok else "MISSING")
             chip.set_color(ACCENT if ok else DANGER)
 
+        device = data.get("device")
+
+        if device and hasattr(page, "model"):
+            page.model._vram_mib = device.get("total_mib", 0)
+            fill_models(page.model)
+
         count, size = data.get("models", (0, 0))
         card.model_summary.setText("模型 %d 个 · 共 %s" % (count, human_size(size)))
 
@@ -391,12 +290,184 @@ def _probe_hardware(page) -> None:
     probe.start()
 
 
-def _wire_open_folder(card) -> None:
-    """「打开目录」按钮：之前只建了控件没连信号，点了没反应。"""
-    button = getattr(card, "open_dir_btn", None)
 
-    if button is None or getattr(button, "_open_dir_wired", False):
+
+# ------------------------------------------------------------
+# 模型列表：三档量化 + 选中 + 下载
+# ------------------------------------------------------------
+
+def fill_models(card) -> None:
+    """按 models_setup.REQUIRED 的三档生成列表，并按本机状态标注。"""
+    model_list = getattr(card, "model_list", None)
+
+    if model_list is None:
         return
 
-    button._open_dir_wired = True
-    button.clicked.connect(models_setup.open_folder)
+    installed = set(models_setup.installed_models())
+    active = config.read().get("translation", {}).get("model", "")
+    total_mib = getattr(card, "_vram_mib", None)
+    recommended = _recommend_key(total_mib)
+
+    items = []
+
+    for entry in models_setup.REQUIRED:
+        filename = entry["filename"]
+        is_installed = filename in installed
+        using = filename == active
+        is_recommended = entry["key"] == recommended
+
+        if using:
+            badge, badge_color = "使用中", ACCENT
+        elif is_installed:
+            badge, badge_color = "已安装", TEXT_2
+        elif is_recommended:
+            badge, badge_color = "推荐", ACCENT
+        else:
+            badge, badge_color = "", TEXT_2
+
+        items.append(
+            {
+                "label": entry["label"],
+                "note": "%s · %s" % (entry["tier"], entry["note"]),
+                "size": human_size(entry["size"]),
+                "badge": badge,
+                "badge_color": badge_color,
+                "selected": using,
+                "mark": "●" if using else "○",
+            }
+        )
+
+    model_list.set_items(items)
+
+    # 选中位置与三档一一对应，索引即 REQUIRED 下标
+    selected_index = next(
+        (i for i, entry in enumerate(models_setup.REQUIRED)
+         if entry["filename"] == active),
+        0,
+    )
+    card._model_entries = models_setup.REQUIRED
+    card._model_index = selected_index
+    card._model_installed = installed
+
+    total = sum(
+        path.stat().st_size
+        for path in Path(models_setup.target_dir()).glob("*.gguf")
+        if path.is_file()
+    ) if Path(models_setup.target_dir()).exists() else 0
+
+    model_list.set_footer("模型总占用   %s" % human_size(total))
+    _sync_action(card)
+
+    if not getattr(card, "_models_wired", False):
+        card._models_wired = True
+        model_list.selected_changed.connect(lambda index: _on_select(card, index))
+        model_list.action_clicked.connect(lambda: _on_action(card))
+        model_list.open_folder_clicked.connect(models_setup.open_folder)
+
+
+def _recommend_key(total_mib: int | None) -> str:
+    """和 models_setup.recommend() 同一套阈值，但不重复起 llama-server。"""
+    if not total_mib:
+        return "iq2"
+    if total_mib >= 12 * 1000:
+        return "q8"
+    if total_mib >= 8 * 1000:
+        return "q4"
+    return "iq2"
+
+
+def _current_entry(card) -> dict:
+    entries = getattr(card, "_model_entries", models_setup.REQUIRED)
+    index = getattr(card, "_model_index", 0)
+    return entries[max(0, min(index, len(entries) - 1))]
+
+
+def _sync_action(card) -> None:
+    """底部动作按钮：使用中 / 使用这个模型 / 下载 7B · QX。"""
+    model_list = card.model_list
+    entry = _current_entry(card)
+    installed = getattr(card, "_model_installed", set())
+    active = config.read().get("translation", {}).get("model", "")
+
+    filename = entry["filename"]
+
+    if filename in installed and filename == active:
+        model_list.set_action("使用中", enabled=False)
+    elif filename in installed:
+        model_list.set_action("使用这个模型", enabled=True)
+    elif entry.get("url"):
+        model_list.set_action("下载 %s" % entry["label"], enabled=True)
+    else:
+        model_list.set_action("未配置下载地址", enabled=False)
+
+
+def _on_select(card, index: int) -> None:
+    card._model_index = index
+    _sync_action(card)
+
+
+def _on_action(card) -> None:
+    entry = _current_entry(card)
+    installed = getattr(card, "_model_installed", set())
+    filename = entry["filename"]
+
+    if filename in installed:
+        # 已装：直接切换
+        config.update("translation", model=filename)
+        fill_models(card)
+        return
+
+    if not entry.get("url"):
+        return
+
+    _download(card, entry)
+
+
+class _DownloadSignals(QObject):
+    """下载线程回主线程用的信号。
+
+    之前用 QTimer.singleShot(0, ...) 从工作线程往主线程丢，工作线程没有事件
+    循环，那个定时器根本不会触发——按钮就一直停在「下载中 0%」。
+    """
+
+    progress = Signal(float)
+    done = Signal(bool, str)
+
+
+def _download(card, entry: dict) -> None:
+    model_list = card.model_list
+    model_list.set_action("下载中 0%", enabled=False)
+
+    signals = _DownloadSignals(card)
+    card._download_signals = signals
+
+    signals.progress.connect(
+        lambda percent: model_list.set_action(
+            "下载中 %d%%" % round(percent * 100), enabled=False
+        )
+    )
+    signals.done.connect(lambda ok, message: _after_download(card, ok, message))
+
+    def work() -> None:
+        message = ""
+
+        try:
+            models_setup.download(entry, on_progress=lambda p, done, total: signals.progress.emit(p))
+        except Exception as error:
+            message = str(error)[:80]
+            signals.done.emit(False, message)
+            return
+
+        config.update("translation", model=entry["filename"])
+        signals.done.emit(True, "")
+
+    threading.Thread(target=work, daemon=True).start()
+
+
+def _after_download(card, ok: bool, message: str) -> None:
+    if ok:
+        fill_models(card)
+        return
+
+    card.model_list.set_action("下载失败，重试", enabled=True)
+    print("[models] 下载失败:", message)
