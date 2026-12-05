@@ -1,9 +1,10 @@
 """设置页的各个卡片构造函数。"""
 
-from PySide6.QtCore import QSize, Qt, Signal
-from PySide6.QtGui import QColor, QPainter
+from PySide6.QtCore import Signal, Qt
+from PySide6.QtGui import QFontMetrics
 from PySide6.QtWidgets import (
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -14,6 +15,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+
 from qtui.theme import (
     ACCENT,
     BG,
@@ -29,84 +31,96 @@ from qtui.theme import (
     font_ui,
 )
 from qtui.widgets import SectionHeading, Btn, Card, Chip, Segmented
-def build_hardware_card(parent: QWidget | None = None) -> Card:
-    """构建硬件与运行库状态卡片，并将所有可动态更新的控件引用挂载到返回实例上。"""
-    card = Card(parent)
-    card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-    card.body.setContentsMargins(14, 12, 14, 12)
-    card.body.setSpacing(0)
+def build_hardware_card(parent=None) -> Card:
+    card = Card(parent=parent)
+    body = card.body
+    body.setContentsMargins(16, 14, 16, 14)
+    body.setSpacing(0)
+
+    f_key = font_ui(9)
+    f_val = font_ui(10)
+    f_foot = font_mono(8)
+    h_row = max(QFontMetrics(f_key).height(), QFontMetrics(f_val).height()) + 4
 
     def _make_key(text: str) -> QLabel:
         lbl = QLabel(text, card)
-        # 40px 装不下 FFMPEG / WHISPER，会裁成 "FFMPE▮"
-        lbl.setFixedWidth(68)
-        lbl.setFont(font_ui(9))
-        lbl.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        lbl.setFont(f_key)
         lbl.setStyleSheet(f"color: {TEXT_3}; background: transparent;")
+        lbl.setFixedWidth(68)
+        lbl.setFixedHeight(h_row)
         return lbl
 
     def _make_val(text: str) -> QLabel:
         lbl = QLabel(text, card)
-        lbl.setFont(font_ui(10))
-        lbl.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        lbl.setFont(f_val)
         lbl.setStyleSheet(f"color: {TEXT}; background: transparent;")
+        lbl.setFixedHeight(h_row)
         return lbl
 
-    # 1) 三行键值：显卡 / 显存 / 后端
-    kv_specs = [
-        ("显卡", "NVIDIA GeForce RTX 4060", "device_value"),
-        ("显存", "8 GB  ·  当前可用 6.2 GB", "vram_value"),
-        ("后端", "cuda0", "backend_value"),
-    ]
-    for idx, (k_text, v_text, attr_name) in enumerate(kv_specs):
-        if idx > 0:
-            card.body.addSpacing(6)
-        row = QHBoxLayout()
-        row.setContentsMargins(0, 0, 0, 0)
-        row.setSpacing(10)
+    grid_wrap = QHBoxLayout()
+    grid_wrap.setContentsMargins(0, 0, 0, 0)
+    grid_wrap.setSpacing(0)
 
-        row.addWidget(_make_key(k_text), 0, Qt.AlignmentFlag.AlignVCenter)
-        val_lbl = _make_val(v_text)
-        row.addWidget(val_lbl, 1, Qt.AlignmentFlag.AlignVCenter)
-        setattr(card, attr_name, val_lbl)
+    grid = QGridLayout()
+    grid.setContentsMargins(0, 0, 0, 0)
+    grid.setHorizontalSpacing(0)
+    grid.setVerticalSpacing(6)
+    grid.setColumnMinimumWidth(2, 32)
 
-        card.body.addLayout(row)
+    card.device_value = _make_val("NVIDIA GeForce RTX 4060")
+    card.vram_value = _make_val("8 GB · 当前可用 6.2 GB")
+    card.backend_value = _make_val("cuda0")
+    card.cpu_value = _make_val("AMD Ryzen 7 7800X3D")
+    card.ram_value = _make_val("32 GB · 当前可用 18.4 GB")
 
-    # 2) 上下留 (14, 12) 后一条 1px 分隔线
-    card.body.addSpacing(14)
-    sep = QFrame(card)
+    grid.addWidget(_make_key("显卡"), 0, 0)
+    grid.addWidget(card.device_value, 0, 1)
+    grid.addWidget(_make_key("显存"), 1, 0)
+    grid.addWidget(card.vram_value, 1, 1)
+    grid.addWidget(_make_key("后端"), 2, 0)
+    grid.addWidget(card.backend_value, 2, 1)
+
+    grid.addWidget(_make_key("处理器"), 0, 3)
+    grid.addWidget(card.cpu_value, 0, 4)
+    grid.addWidget(_make_key("内存"), 1, 3)
+    grid.addWidget(card.ram_value, 1, 4)
+
+    grid_wrap.addLayout(grid)
+    grid_wrap.addStretch(1)
+    body.addLayout(grid_wrap)
+
+    body.addSpacing(14)
+    sep = QWidget(card)
     sep.setFixedHeight(1)
-    sep.setFrameShape(QFrame.Shape.NoFrame)
-    sep.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-    sep.setStyleSheet(f"background-color: {STROKE_SOFT};")
-    card.body.addWidget(sep)
-    card.body.addSpacing(12)
+    sep.setStyleSheet(f"background: {STROKE_SOFT};")
+    body.addWidget(sep)
+    body.addSpacing(12)
 
-    # 3) 三行运行库状态：FFMPEG / WHISPER / LLAMA
+    rt_grid = QGridLayout()
+    rt_grid.setContentsMargins(0, 0, 0, 0)
+    rt_grid.setHorizontalSpacing(0)
+    rt_grid.setVerticalSpacing(6)
+
     card.runtime_chips = []
-    for idx, name in enumerate(("FFMPEG", "WHISPER", "LLAMA")):
-        if idx > 0:
-            card.body.addSpacing(6)
-        row = QHBoxLayout()
-        row.setContentsMargins(0, 0, 0, 0)
-        row.setSpacing(10)
-
-        row.addWidget(_make_key(name), 0, Qt.AlignmentFlag.AlignVCenter)
-
-        chip = Chip("OK", parent=card)
-        chip.setStyleSheet(f"color: {ACCENT}; background-color: {LAYER_ALT};")
-        row.addWidget(chip, 0, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
-        row.addStretch(1)
-
+    for row_idx, name in enumerate(("FFMPEG", "WHISPER", "LLAMA")):
+        chip = Chip("OK", color=ACCENT, parent=card)
         card.runtime_chips.append(chip)
-        card.body.addLayout(row)
+        rt_grid.addWidget(_make_key(name), row_idx, 0)
+        rt_grid.addWidget(chip, row_idx, 1, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
 
-    # 4) 再一行小字："模型 0 个 · 共 0 B"
-    card.body.addSpacing(12)
+    rt_wrap = QHBoxLayout()
+    rt_wrap.setContentsMargins(0, 0, 0, 0)
+    rt_wrap.setSpacing(0)
+    rt_wrap.addLayout(rt_grid)
+    rt_wrap.addStretch(1)
+    body.addLayout(rt_wrap)
+
+    body.addSpacing(12)
     card.model_summary = QLabel("模型 0 个 · 共 0 B", card)
-    card.model_summary.setFont(font_mono(8))
+    card.model_summary.setFont(f_foot)
     card.model_summary.setStyleSheet(f"color: {TEXT_3}; background: transparent;")
-    card.body.addWidget(card.model_summary)
+    card.model_summary.setFixedHeight(QFontMetrics(f_foot).height() + 4)
+    body.addWidget(card.model_summary)
 
     return card
 

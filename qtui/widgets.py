@@ -5,17 +5,37 @@
 """
 
 from PySide6.QtCore import (
-    Property,
     QEasingCurve,
     QPropertyAnimation,
     QRect,
     QRectF,
+    QSize,
     QTimer,
-    Qt,
+    Property,
     Signal,
+    Qt,
 )
-from PySide6.QtGui import QFontMetrics, QColor, QPainter, QPainterPath, QPen
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtGui import (
+    QColor,
+    QFontMetrics,
+    QPainter,
+    QPainterPath,
+    QPalette,
+    QPen,
+    QPixmap,
+    QTextCursor,
+)
+from PySide6.QtWidgets import (
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QPlainTextEdit,
+    QPushButton,
+    QSizePolicy,
+    QVBoxLayout,
+    QWidget,
+)
+
 from qtui.theme import (
     ACCENT,
     DANGER,
@@ -517,9 +537,6 @@ class NavItem(QWidget):
         )
 
 
-from PySide6.QtCore import QRectF, QSize, Qt
-from PySide6.QtGui import QColor, QPainter, QPen
-from PySide6.QtWidgets import QSizePolicy, QWidget
 from qtui.theme import LAYER_ALT, STROKE, TEXT_3, font_mono
 
 class Chip(QWidget):
@@ -530,10 +547,12 @@ class Chip(QWidget):
         text: str = "",
         outline: bool = False,
         parent: QWidget | None = None,
+        color: str | None = None,
     ):
         super().__init__(parent)
         self._text = text
         self._outline = outline
+        self._color = color
         self._pad_x = 8
 
         self.setFixedHeight(20)
@@ -544,6 +563,11 @@ class Chip(QWidget):
 
     def text(self) -> str:
         return self._text
+
+    def set_color(self, color: str | None) -> None:
+        if self._color != color:
+            self._color = color
+            self.update()
 
     def set_text(self, text: str) -> None:
         if self._text != text:
@@ -571,14 +595,11 @@ class Chip(QWidget):
         painter.drawRoundedRect(rect, 5.0, 5.0)
 
         painter.setFont(self.font())
-        painter.setPen(QColor(TEXT_3))
+        painter.setPen(QColor(self._color or TEXT_3))
         painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, self._text)
 
 
 
-from PySide6.QtCore import QRectF, Qt
-from PySide6.QtGui import QColor, QPainter
-from PySide6.QtWidgets import QWidget
 
 from qtui.theme import ACCENT, LAYER_ALT, font_mono
 
@@ -755,16 +776,6 @@ class Segmented(QWidget):
             painter.drawText(cell_rect, Qt.AlignmentFlag.AlignCenter, label)
 
 
-from PySide6.QtCore import QSize, Qt
-from PySide6.QtGui import QTextCursor
-from PySide6.QtWidgets import (
-    QFrame,
-    QLabel,
-    QPlainTextEdit,
-    QSizePolicy,
-    QVBoxLayout,
-    QWidget,
-)
 from qtui.theme import (
     ACCENT,
     LAYER,
@@ -827,8 +838,6 @@ class LogPanel(QWidget):
 
 
 
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QSizePolicy, QWidget
 
 from qtui.theme import (
     ACCENT,
@@ -901,7 +910,6 @@ class StageRow(QWidget):
         self._status.setStyleSheet(f"color: {color_hex}; background: transparent;")
 
 
-from PySide6.QtGui import QColor, QPalette
 from qtui.theme import ACCENT, DANGER, TEXT, TEXT_3, font_mono, font_ui
 from qtui.widgets import Bar, Card
 
@@ -911,8 +919,6 @@ def _set_fg(label: QLabel, color: str) -> None:
     label.setPalette(pal)
 
 class StatusCard(Card):
-    """工作台底部的流水线状态卡，固定高度 96。"""
-
     _STATE_MAP = {
         "idle": ("IDLE", TEXT_3),
         "running": ("RUNNING", ACCENT),
@@ -920,78 +926,82 @@ class StatusCard(Card):
         "error": ("ERROR", DANGER),
     }
 
-    def __init__(
-        self,
-        title: str,
-        subtitle: str,
-        parent: QWidget | None = None,
-    ):
-        super().__init__(parent)
+    def __init__(self, title: str, subtitle: str = "", parent=None):
+        super().__init__(parent=parent)
         self.setFixedHeight(96)
-        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
 
-        self.body.setContentsMargins(14, 12, 14, 12)
-        self.body.setSpacing(0)
+        body = self.body
+        body.setContentsMargins(14, 12, 14, 12)
+        body.setSpacing(0)
 
-        top_row = QHBoxLayout()
-        top_row.setContentsMargins(0, 0, 0, 0)
-        top_row.setSpacing(0)
+        f_title = font_ui(10, bold=True)
+        f_sub = font_mono(7)
+        f_state = font_mono(7, bold=True)
+        f_step = font_ui(8)
 
-        lbl_title = QLabel(title, self)
-        lbl_title.setFont(font_ui(10, bold=True))
-        _set_fg(lbl_title, TEXT)
-        top_row.addWidget(lbl_title, 0, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        h_title = QFontMetrics(f_title).height() + 4
+        h_sub = QFontMetrics(f_sub).height() + 4
+        h_state = QFontMetrics(f_state).height() + 4
+        h_step = QFontMetrics(f_step).height() + 4
+        h_top = max(h_title, h_sub, h_state)
 
-        top_row.addSpacing(8)
+        top = QHBoxLayout()
+        top.setContentsMargins(0, 0, 0, 0)
+        top.setSpacing(0)
 
-        lbl_sub = QLabel(subtitle, self)
-        lbl_sub.setFont(font_mono(7))
-        _set_fg(lbl_sub, TEXT_3)
-        top_row.addWidget(lbl_sub, 0, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        title_lbl = QLabel(title, self)
+        title_lbl.setFont(f_title)
+        title_lbl.setStyleSheet(f"color: {TEXT}; background: transparent;")
+        title_lbl.setFixedHeight(h_title)
 
-        top_row.addStretch(1)
+        sub_lbl = QLabel(subtitle, self)
+        sub_lbl.setFont(f_sub)
+        sub_lbl.setStyleSheet(f"color: {TEXT_3}; background: transparent;")
+        sub_lbl.setFixedHeight(h_sub)
 
         self.state_label = QLabel("IDLE", self)
-        self.state_label.setFont(font_mono(7, bold=True))
-        _set_fg(self.state_label, TEXT_3)
-        top_row.addWidget(self.state_label, 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        self.state_label.setFont(f_state)
+        self.state_label.setStyleSheet(f"color: {TEXT_3}; background: transparent;")
+        self.state_label.setFixedHeight(h_state)
 
-        self.body.addLayout(top_row)
-        self.body.addSpacing(14)
+        top.addWidget(title_lbl, 0, Qt.AlignmentFlag.AlignVCenter)
+        if subtitle:
+            top.addSpacing(8)
+            top.addWidget(sub_lbl, 0, Qt.AlignmentFlag.AlignVCenter)
+        else:
+            sub_lbl.hide()
+        top.addStretch(1)
+        top.addWidget(self.state_label, 0, Qt.AlignmentFlag.AlignVCenter)
 
         self.bar = Bar(height=5, parent=self)
-        self.body.addWidget(self.bar)
 
-        self.body.addSpacing(9)
+        self.step_label = QLabel("就绪", self)
+        self.step_label.setFont(f_step)
+        self.step_label.setStyleSheet(f"color: {TEXT_2}; background: transparent;")
+        self.step_label.setFixedHeight(h_step)
 
-        self.step_label = QLabel("等待开始", self)
-        self.step_label.setFont(font_ui(8))
-        _set_fg(self.step_label, TEXT_3)
-        self.body.addWidget(self.step_label)
+        # 总内容高度 = h_top + 5 + h_step；可用内高 = 96 - 24 = 72
+        rem = max(4, 72 - h_top - 5 - h_step)
+        gap1 = round(rem * 14 / 23)
+        gap2 = rem - gap1
 
-        self.set_status("idle")
+        body.addLayout(top)
+        body.addSpacing(gap1)
+        body.addWidget(self.bar)
+        body.addSpacing(gap2)
+        body.addWidget(self.step_label)
 
-    def set_status(
-        self,
-        state: str,
-        text: str | None = None,
-        progress: float | None = None,
-    ) -> None:
-        badge, color = self._STATE_MAP.get(state, (state.upper(), TEXT_3))
-        self.state_label.setText(badge)
-        _set_fg(self.state_label, color)
-
+    def set_status(self, state: str, text: str | None = None, progress: float | None = None) -> None:
+        label, color = self._STATE_MAP.get(state, ("IDLE", TEXT_3))
+        self.state_label.setText(label)
+        self.state_label.setStyleSheet(f"color: {color}; background: transparent;")
+        if text is not None:
+            self.step_label.setText(text)
         if progress is not None:
             self.bar.set(progress)
 
-        if text is not None:
-            self.step_label.setText(text)
 
 
-
-from PySide6.QtCore import QRectF, Qt
-from PySide6.QtGui import QColor, QPainter, QPixmap
-from PySide6.QtWidgets import QWidget
 
 import paths
 from qtui.theme import ACCENT, LAYER_ALT, font_mono
@@ -1035,9 +1045,6 @@ class BrandLogo(QWidget):
 
 
 
-from PySide6.QtCore import QRectF, Qt
-from PySide6.QtGui import QColor, QPainter
-from PySide6.QtWidgets import QSizePolicy, QWidget
 
 from qtui.theme import ACCENT, TEXT_3, font_mono
 

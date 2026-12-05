@@ -1132,3 +1132,24 @@ Tk 能给的帧率上限约 11 FPS。已做的优化：
 
 中间闹了个乌龙：先按 `Programs\Onkoku\assets\logo.png` 查，报 False，
 其实资源在 `_internal` 下。打包后所有 datas 都进 `_internal`，别按开发目录找。
+
+## 2026-12-05 按反馈修三处（Gemini 中途掉线）
+
+1. **StatusCard 中文被裁**：Gemini 重写了版本，给中文标签显式设高度。
+   实测前它的代码有三处 API 假设错误，我按真实 API 补：
+   `Card.body` 是属性不是方法、`Bar` 的方法是 `set()` 不是 `set_value()`、
+   `Chip` 没有 color 参数（给它补了 `color=` 与 `set_color()`）
+2. **打开目录点不开**：`open_dir_btn` 建了但从未连信号。补
+   `_wire_open_folder` → `models_setup.open_folder`，用 mock 验证点击确实触发了
+   `os.startfile`
+3. **硬件卡右侧空白**：改成 QGridLayout 两列，左 显卡/显存/后端，
+   右 处理器/内存。处理器名走注册表 ProcessorNameString，
+   内存走 psutil（缺失时 ctypes GlobalMemoryStatusEx 兜底）
+
+**桥接的两个坑（重要）**：
+
+- 原会话聊了十几轮后，连续两次 `ask` 都返回**同一个旧回复**（两个文件字节完全相同），
+  说明消息没真正发出去 → 换 `--new-chat` 立刻正常
+- 提示词里带反引号时，bash 会当成命令执行（`self.body: command not found`），
+  消息被截断。改为把提示词写进文件再用 `"$(cat file)"` 传参
+- 之后 Gemini 直接 `ERR_CONNECTION_CLOSED`，重试两次仍失败 → 剩下的 API 对齐自己做

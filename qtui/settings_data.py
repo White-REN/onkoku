@@ -16,7 +16,7 @@ from PySide6.QtCore import QObject, QTimer, Signal
 import models_setup
 import paths
 from qtui import config
-from qtui.theme import ACCENT, TEXT, TEXT_2, TEXT_3
+from qtui.theme import ACCENT, DANGER, TEXT, TEXT_2, TEXT_3
 
 
 class HardwareProbe(QObject):
@@ -53,7 +53,64 @@ class HardwareProbe(QObject):
         except Exception:
             pass
 
+        data["cpu"] = detect_cpu_name()
+        data["ram"] = detect_ram()
+
         self.ready.emit(data)
+
+
+def detect_cpu_name() -> str:
+    """处理器名。注册表里的 ProcessorNameString 比 platform.processor() 完整。"""
+    try:
+        import winreg
+
+        with winreg.OpenKey(
+            winreg.HKEY_LOCAL_MACHINE,
+            r"HARDWARE\DESCRIPTION\System\CentralProcessor\0",
+        ) as key:
+            return str(winreg.QueryValueEx(key, "ProcessorNameString")[0]).strip()
+    except Exception:
+        import platform
+
+        return platform.processor() or "未知处理器"
+
+
+def detect_ram() -> tuple[float, float]:
+    """(总内存 GB, 可用 GB)。psutil 缺失时用 GlobalMemoryStatusEx 兜底。"""
+    try:
+        import psutil
+
+        memory = psutil.virtual_memory()
+        return memory.total / 1024 ** 3, memory.available / 1024 ** 3
+    except Exception:
+        pass
+
+    try:
+        import ctypes
+
+        class MemoryStatus(ctypes.Structure):
+            _fields_ = [
+                ("dwLength", ctypes.c_ulong),
+                ("dwMemoryLoad", ctypes.c_ulong),
+                ("ullTotalPhys", ctypes.c_ulonglong),
+                ("ullAvailPhys", ctypes.c_ulonglong),
+                ("ullTotalPageFile", ctypes.c_ulonglong),
+                ("ullAvailPageFile", ctypes.c_ulonglong),
+                ("ullTotalVirtual", ctypes.c_ulonglong),
+                ("ullAvailVirtual", ctypes.c_ulonglong),
+                ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
+            ]
+
+        status = MemoryStatus()
+        status.dwLength = ctypes.sizeof(MemoryStatus)
+        ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status))
+
+        return (
+            status.ullTotalPhys / 1024 ** 3,
+            status.ullAvailPhys / 1024 ** 3,
+        )
+    except Exception:
+        return 0.0, 0.0
 
 
 def human_size(size: float) -> str:
@@ -75,6 +132,7 @@ def wire_settings_page(page) -> None:
     if card is not None and hasattr(card, "model_rows"):
         refresh_models(card)
         wire_download(card)
+        _wire_open_folder(card)
 
     _probe_hardware(page)
 
@@ -300,8 +358,20 @@ def _probe_hardware(page) -> None:
             card.vram_value.setText("纯 CPU 模式，速度会慢很多")
             card.backend_value.setText("-")
 
+        cpu = data.get("cpu", "")
+        total_ram, free_ram = data.get("ram", (0.0, 0.0))
+
+        if hasattr(card, "cpu_value") and cpu:
+            card.cpu_value.setText(cpu)
+
+        if hasattr(card, "ram_value") and total_ram:
+            card.ram_value.setText(
+                "%.0f GB  ·  当前可用 %.1f GB" % (total_ram, free_ram)
+            )
+
         for chip, ok in zip(card.runtime_chips, ("FFMPEG", "WHISPER", "LLAMA")):
             chip.set_text("OK" if ok else "MISSING")
+            chip.set_color(ACCENT if ok else DANGER)
 
         count, size = data.get("models", (0, 0))
         card.model_summary.setText("模型 %d 个 · 共 %s" % (count, human_size(size)))
@@ -310,3 +380,13 @@ def _probe_hardware(page) -> None:
 
     probe.ready.connect(fill)
     probe.start()
+
+
+def _wire_open_folder(card) -> None:
+    """「打开目录」按钮：之前只建了控件没连信号，点了没反应。"""
+    button = getattr(card, "open_dir_btn", None)
+
+    if button is None:
+        return
+
+    button.clicked.connect(models_setup.open_folder)
