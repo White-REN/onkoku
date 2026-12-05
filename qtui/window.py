@@ -220,6 +220,14 @@ class MainWindow(QMainWindow):
             "settings": SettingsPage(),
         }
 
+        # 设置页要接真实数据（硬件探测走后台线程，不阻塞打开）
+        try:
+            from qtui.settings_data import wire_settings_page
+
+            wire_settings_page(pages["settings"])
+        except Exception as error:
+            print("[ui] 设置页数据未接入:", error)
+
         for index, key in enumerate(self._page_keys):
             page = pages.get(key)
             if page is None:

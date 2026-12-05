@@ -1049,3 +1049,22 @@ Tk 能给的帧率上限约 11 FPS。已做的优化：
 
 注意：当前已生成的安装包是这次修改**之前**的产物，功能不受影响
 （只走错误路径），下次构建才带上。
+
+## 2026-12-05 设置页接真实数据
+
+新增 `qtui/settings_data.py`：
+
+- `HardwareProbe`：后台线程跑 `models_setup.detect_device()`（起 llama-server
+  枚举设备，实测 Intel Arc A750 / 7.9GB / Vulkan0），同时查三个运行库
+  exe 是否存在、统计模型目录占用；探完 emit 回主线程回填
+- 译名表：启动读 `appearance.glossary`，改动后 500ms 防抖写回
+- 引擎分段器：按 `translation.engine` 恢复选中，切换即写配置并更新旁注
+- 模型行：按 `installed_models()` 顺序填真实文件名与体积；
+  缺的显示「下载」（`models_setup.download` 跑在线程里，进度写状态文字）
+
+坑：接下载时我把 `_wire_models(page)` 那行替换掉了，模型列表根本没刷新，
+界面上看到的仍是生成代码里的占位值（Q5_K_M · 4.4 GB）。补回后显示
+`Hy-MT3-7B-IQ2.gguf · 3.6 GB`。
+
+另一处：`Chip` 只有 `set_text` 没有 `text`，探测结果回填时 AttributeError；
+给它补了只读 `text()`。

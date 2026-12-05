@@ -542,6 +542,9 @@ class Chip(QWidget):
         self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         self.updateGeometry()
 
+    def text(self) -> str:
+        return self._text
+
     def set_text(self, text: str) -> None:
         if self._text != text:
             self._text = text
