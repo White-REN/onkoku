@@ -1,0 +1,231 @@
+"""两个流水线页面的实例化与事件接线。
+
+页面结构完全由 `PipelinePage` 提供，这里只做三件事：
+1. 定义各自的日志解析规则（纯函数，方便单测）
+2. 把控制器信号接到界面控件
+3. 处理「按主按钮」这一动作（选文件 → 跑任务 / 取消）
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+
+import paths
+from qtui.controller import JobController
+from qtui.pipeline import PipelinePage
+
+
+# ------------------------------------------------------------
+# 日志解析：纯函数，拿到一行返回动作列表
+# ------------------------------------------------------------
+
+def parse_japanese(line: str) -> Iterable[tuple]:
+    if "=== 第 1 步" in line:
+        yield ("stage", 0, "running")
+        yield ("progress", 2.0, "语音识别…")
+
+    elif "[WHISPER_PROGRESS]" in line:
+        ratio = _ratio(line, "[WHISPER_PROGRESS]")
+        if ratio is not None:
+            current, total = _counter(line, "[WHISPER_PROGRESS]")
+            yield ("progress", 2.0 + ratio * 76.0, "Whisper %s / %s" % (current, total))
+
+    elif "=== 第 2 步" in line:
+        yield ("stage", 0, "done")
+        yield ("stage", 1, "running")
+        yield ("progress", 80.0, "生成 SRT…")
+
+    elif "=== 第 3 步" in line:
+        yield ("stage", 1, "done")
+        yield ("stage", 2, "running")
+        yield ("progress", 90.0, "封装 MKV…")
+
+    elif "=== 封装完成 ===" in line:
+        yield ("progress", 97.0, "写入文件…")
+
+
+def parse_translate(line: str) -> Iterable[tuple]:
+    if "=== 第 1 步" in line:
+        yield ("stage", 0, "running")
+        yield ("progress", 5.0, "提取日文字幕…")
+
+    elif "=== 第 2 步" in line:
+        yield ("stage", 0, "done")
+        yield ("stage", 1, "running")
+        yield ("progress", 10.0, "启动翻译引擎…")
+
+    elif "[TRANSLATE_PROGRESS]" in line:
+        ratio = _ratio(line, "[TRANSLATE_PROGRESS]")
+        if ratio is not None:
+            current, total = _counter(line, "[TRANSLATE_PROGRESS]")
+            yield ("progress", 12.0 + ratio * 68.0, "翻译 %s / %s" % (current, total))
+
+    elif "=== 第 4 步" in line or "=== 添加中文字幕" in line:
+        yield ("stage", 1, "done")
+        yield ("stage", 2, "running")
+        yield ("progress", 88.0, "封装双语 MKV…")
+
+    elif "双字幕封装完成" in line:
+        yield ("progress", 96.0, "写入文件…")
+
+
+def _counter(line: str, marker: str) -> tuple[str, str]:
+    payload = line.split(marker, 1)[1].strip()
+    current, _, total = payload.partition("/")
+    return current.strip(), total.strip()
+
+
+def _ratio(line: str, marker: str) -> float | None:
+    try:
+        current, total = _counter(line, marker)
+        return int(current) / max(1, int(total))
+    except Exception:
+        return None
+
+
+# ------------------------------------------------------------
+# 页面
+# ------------------------------------------------------------
+
+class _JobPage(PipelinePage):
+    """两条流水线共用的接线逻辑。"""
+
+    stages_text = ""
+
+    def __init__(self, eyebrow: str, title: str, description: str,
+                 stages: list[tuple[str, str]], primary_text: str,
+                 parser, parent=None):
+        super().__init__(eyebrow, title, description, stages, primary_text, parent)
+
+        self.controller = JobController(parser, self)
+        self.controller.log.connect(self.log_panel.append)
+        self.controller.progress.connect(self._on_progress)
+        self.controller.stage.connect(self._on_stage)
+        self.controller.status.connect(self._on_status)
+        self.controller.finished.connect(self._on_finished)
+
+        self.primary_button.clicked.connect(self._on_primary)
+        self.open_button.clicked.connect(self._on_open_folder)
+
+        self.status_changed = None   # 外部可挂回调，用于同步侧边栏状态点
+
+    # --------------------------------------------------------
+
+    def _on_progress(self, value: float, text: str) -> None:
+        self.progress.set(value)
+        self.progress_value.setText("%d%%" % round(value))
+        self.progress_text.setText(text)
+
+    def _on_stage(self, index: int, state: str) -> None:
+        if 0 <= index < len(self.stage_rows):
+            # 控制器用 running/done/error，StageRow 用 running/done/pending
+            self.stage_rows[index].set_state(state)
+
+    def _on_status(self, state: str) -> None:
+        if state == "running":
+            self.set_state("running")
+            self.primary_button.setText("取消")
+        else:
+            self.set_state(state)
+            self.primary_button.setText(self.primary_text)
+
+        if callable(self.status_changed):
+            self.status_changed(state)
+
+    def _on_finished(self, ok: bool, reason: str) -> None:
+        if ok:
+            self.progress.set(100.0)
+            self.progress_value.setText("100%")
+            self.progress_text.setText("完成")
+            for index in range(len(self.stage_rows)):
+                self.stage_rows[index].set_state("done")
+        elif reason == "已取消":
+            self.progress_text.setText("已取消")
+        else:
+            self.progress_text.setText("失败")
+            if reason:
+                self.log_panel.append("!!! " + reason)
+
+    def _on_primary(self) -> None:
+        if self.controller.busy:
+            self.controller.cancel()
+            return
+
+        self.start()
+
+    def _on_open_folder(self) -> None:
+        import os
+        import subprocess
+
+        target = paths.OUTPUT_DIR if hasattr(paths, "OUTPUT_DIR") else paths.APP_DATA
+
+        try:
+            os.startfile(str(target))
+        except Exception:
+            subprocess.Popen(["explorer", str(target)])
+
+    # 子类实现
+    def start(self) -> None:
+        raise NotImplementedError
+
+    def start_command(self, command: list[str], env: dict[str, str] | None = None) -> None:
+        """直接跑一条命令（调试与冒烟测试用）。"""
+        self.controller.run(self.title_text, command, env)
+
+
+class JapanesePage(_JobPage):
+    title_text = "日语字幕"
+
+    def __init__(self, parent=None):
+        super().__init__(
+            "JAPANESE  /  02",
+            "日语字幕",
+            "视频 → 语音识别 → 断句 → 日语字幕 MKV",
+            [("WHISPER", "语音识别"), ("SENTENCE", "断句"), ("MUX", "封装 MKV")],
+            "开始生成字幕",
+            parse_japanese,
+            parent,
+        )
+        self.primary_text = "开始生成字幕"
+        self.video_path: str | None = None
+
+    def set_video(self, path: str) -> None:
+        self.video_path = path
+        self.set_file(path.rsplit("\\", 1)[-1].rsplit("/", 1)[-1])
+
+    def start(self) -> None:
+        if not self.video_path:
+            self.log_panel.append("!!! 请先选择视频文件")
+            return
+
+        self.start_command(paths.script_command("main.py", self.video_path))
+
+
+class TranslatePage(_JobPage):
+    title_text = "字幕翻译"
+
+    def __init__(self, parent=None):
+        super().__init__(
+            "TRANSLATION  /  03",
+            "字幕翻译",
+            "日语字幕 → 中文双语 MKV",
+            [("EXTRACT", "提取日文字幕"), ("TRANSLATE", "翻译"), ("MUX", "封装 MKV")],
+            "开始翻译",
+            parse_translate,
+            parent,
+        )
+        self.primary_text = "开始翻译"
+        self.mkv_path: str | None = None
+
+    def set_video(self, path: str) -> None:
+        self.mkv_path = path
+        self.set_file(path.rsplit("\\", 1)[-1].rsplit("/", 1)[-1])
+
+    def start(self) -> None:
+        if not self.mkv_path:
+            self.log_panel.append("!!! 请先选择日语字幕 MKV")
+            return
+
+        self.start_command(
+            paths.script_command("main.py", "--translate", self.mkv_path)
+        )

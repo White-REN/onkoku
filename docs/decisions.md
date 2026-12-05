@@ -944,3 +944,24 @@ Tk 能给的帧率上限约 11 FPS。已做的优化：
 
 截图核对：文件名行、三阶段状态（完成/进行中/等待）、37% 进度、日志三行、
 按钮可用性随状态切换。
+
+## 2026-12-05 控制器移植 + 四页接入
+
+- `qtui/controller.py`：JobController，子进程 + 逐行日志 + 动作解析
+  （解析函数是纯函数，返回 ("progress"/"stage"/"status", ...) 动作列表）
+- `qtui/pages.py`：parse_japanese / parse_translate 两套标记规则，
+  JapanesePage / TranslatePage 负责接线
+- `qtui/window.py` 加 `_install_pages()`：占位页换成真实页；
+  导入失败只打日志，窗口仍可用（避免依赖问题导致整个界面打不开）
+
+两个坑：
+
+1. 控制器 `cwd` 用了 `paths.ROOT`，但 paths 里没有这个名字（gui.py 自己定义
+   了 ROOT = paths.RESOURCE_DIR）→ 改成直接用 paths.RESOURCE_DIR
+2. 假任务验证时发现按钮忙碌态与完成态的切换都依赖 controller 的
+   status/finished 信号，接线顺序要对：先 status 再 finished，
+   否则「取消」文案会残留
+
+冒烟：用一段打印真实标记的假任务跑通全链路——三阶段转「完成」、
+进度 0→100、日志逐行、主按钮恢复、finished(True) 发出。
+四页切换截图核对（工作台/日语/翻译/设置），导航高亮跟随。

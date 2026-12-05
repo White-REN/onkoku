@@ -149,6 +149,7 @@ class MainWindow(QMainWindow):
         ]
 
         self._page_keys: list[str] = []
+        self.pages: dict[str, object] = {}
         self._nav_items: dict[str, NavItem] = {}
 
         self.stack = QStackedWidget(central)
@@ -196,6 +197,55 @@ class MainWindow(QMainWindow):
 
         self.current_page: str | None = None
         self.goto("home")
+        self._install_pages()
+
+    def _install_pages(self) -> None:
+        """把占位页换成真实页面。
+
+        放在这里而不是构造里：占位页保证外壳单独也能起来，
+        真实页面导入失败时（依赖缺失等）不至于连窗口都打不开。
+        """
+        try:
+            from qtui.home import HomePage
+            from qtui.pages import JapanesePage, TranslatePage
+            from qtui.settings import SettingsPage
+        except Exception as error:
+            print("[ui] 真实页面未加载:", error)
+            return
+
+        pages = {
+            "home": HomePage(),
+            "japanese": JapanesePage(),
+            "translate": TranslatePage(),
+            "settings": SettingsPage(),
+        }
+
+        for index, key in enumerate(self._page_keys):
+            page = pages.get(key)
+            if page is None:
+                continue
+
+            old = self.stack.widget(index)
+            self.stack.removeWidget(old)
+            old.deleteLater()
+            self.stack.insertWidget(index, page)
+
+            # 页面状态变化时同步侧边栏底部那个状态点
+            if hasattr(page, "status_changed"):
+                page.status_changed = self._on_page_status
+            self.pages[key] = page
+
+        # 工作台的两张卡要能跳到对应页面
+        home = self.pages.get("home")
+        if home is not None and hasattr(home, "japanese_clicked"):
+            home.japanese_clicked.connect(lambda: self.goto("japanese"))
+            home.translate_clicked.connect(lambda: self.goto("translate"))
+
+        self.stack.setCurrentIndex(self._page_keys.index(self.current_page or "home"))
+
+    def _on_page_status(self, state: str) -> None:
+        self.status.set("running" if state == "running" else
+                        "error" if state == "error" else "ready")
 
     def goto(self, key: str) -> None:
         if key not in self._nav_items:
