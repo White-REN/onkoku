@@ -965,3 +965,22 @@ Tk 能给的帧率上限约 11 FPS。已做的优化：
 冒烟：用一段打印真实标记的假任务跑通全链路——三阶段转「完成」、
 进度 0→100、日志逐行、主按钮恢复、finished(True) 发出。
 四页切换截图核对（工作台/日语/翻译/设置），导航高亮跟随。
+
+## 2026-12-05 收尾：选文件、配置、一键出片、入口与打包
+
+- `qtui/config.py`：配置读写，行为对齐 gui.py（缺文件先落默认、读坏回退、
+  写失败静默），并做了一次「老配置缺字段补默认」的合并
+- `qtui/pages.py`：浏览按钮接 QFileDialog，选完写文件名 + 体积到日志
+- `qtui/window.py`：`_wire_oneshot()` 把横幅按钮接到 `main.py --full`
+- `qtui/app.py`：`create_app()` / `run()`；`app.py` 默认走 Qt，
+  `ONKOKU_UI=tk` 可回 Tk，Qt 起不来时自动退回 Tk
+- `onkoku.spec`：收集 qtui 子模块，排除 QtWebEngine/QtQml/QtCharts 等重模块
+
+手改三处：
+
+1. `paths.ROOT` 不存在（gui.py 自己定义的），控制器 cwd 改用 paths.RESOURCE_DIR
+2. 状态点属性名是 `status_dot` 不是 `status`（一次 AttributeError）
+3. `LogPanel` 缺 `text()` 取值方法，测试时补上（只读展示，不影响界面）
+
+冒烟：一键出片假任务 0→50%→100%、状态点 RUNNING→READY、
+四页装配、入口 create_app 起窗 1200x840 全部通过。

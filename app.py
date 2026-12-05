@@ -9,6 +9,7 @@
 """
 
 import io
+import os
 import runpy
 import sys
 import traceback
@@ -92,10 +93,25 @@ def main():
         paths.ensure_dirs()
         paths.migrate_config()
 
-        import gui
+        # 迁移期两条路都留着：ONKOKU_UI=tk 回到 Tk 版，
+        # 默认走 Qt；Qt 起不来时也自动退回 Tk，不至于打不开界面。
+        if os.environ.get("ONKOKU_UI", "qt").lower() == "tk":
+            import gui
 
-        gui.Onkoku().mainloop()
-        return 0
+            gui.Onkoku().mainloop()
+            return 0
+
+        try:
+            from qtui.app import run
+
+            return run()
+        except BaseException:
+            traceback.print_exc()
+
+            import gui
+
+            gui.Onkoku().mainloop()
+            return 0
 
     except SystemExit:
         raise

@@ -69,6 +69,10 @@ hiddenimports = sorted(scan_imports(PIPELINE) - LOCAL_MODULES)
 hiddenimports += collect_submodules("sudachipy")
 hiddenimports += ["sudachidict_core"]
 
+# Qt 界面：qtui 是普通包，静态分析能跟上，但 PySide6 的插件目录
+# （platforms / styles / imageformats）需要 hook 收集，这里显式兜一层。
+hiddenimports += collect_submodules("qtui")
+
 hiddenimports += [
     "tkinter",
     "tkinter.filedialog",
@@ -78,6 +82,14 @@ hiddenimports += [
 
 # 本机装了一堆跟这个工具无关的包，显式排除，避免被误收集导致体积暴涨。
 excludes = [
+    # Qt 只用到 Widgets/Core/Gui，其余模块动辄几十 MB，显式排除
+    "PySide6.QtWebEngineCore", "PySide6.QtWebEngineWidgets", "PySide6.QtWebEngineQuick",
+    "PySide6.QtQml", "PySide6.QtQuick", "PySide6.QtQuick3D", "PySide6.Qt3DCore",
+    "PySide6.QtCharts", "PySide6.QtDataVisualization", "PySide6.QtMultimedia",
+    "PySide6.QtMultimediaWidgets", "PySide6.QtBluetooth", "PySide6.QtSensors",
+    "PySide6.QtSerialPort", "PySide6.QtPdf", "PySide6.QtSql", "PySide6.QtTest",
+    "PySide6.QtOpenGL", "PySide6.QtOpenGLWidgets", "PySide6.QtDesigner",
+    # 旧界面已经不再启动，tkinter 别跟着进包（app.py 里还有 fallback，先留着）
     "matplotlib", "scipy", "numpy", "PIL", "trimesh", "shapely",
     "rtree", "mapbox_earcut", "pymeshfix", "kiwisolver", "contourpy",
     "fonttools", "networkx", "pyparsing", "dateutil", "tzdata",

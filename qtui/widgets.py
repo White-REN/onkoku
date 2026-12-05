@@ -808,6 +808,10 @@ class LogPanel(QWidget):
         """)
         root.addWidget(self._view, 1)
 
+    def text(self) -> str:
+        """当前全部日志文本（测试与调试用）。"""
+        return self._view.toPlainText()
+
     def append(self, text: str) -> None:
         self._view.appendPlainText(text)
         self._view.moveCursor(QTextCursor.MoveOperation.End)

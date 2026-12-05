@@ -9,8 +9,12 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+from pathlib import Path
 
 import paths
+from PySide6.QtWidgets import QFileDialog
+
+from qtui import config
 from qtui.controller import JobController
 from qtui.pipeline import PipelinePage
 
@@ -106,6 +110,7 @@ class _JobPage(PipelinePage):
 
         self.primary_button.clicked.connect(self._on_primary)
         self.open_button.clicked.connect(self._on_open_folder)
+        self.browse_clicked.connect(self._on_browse)
 
         self.status_changed = None   # 外部可挂回调，用于同步侧边栏状态点
 
@@ -153,6 +158,14 @@ class _JobPage(PipelinePage):
 
         self.start()
 
+    def _on_browse(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self, self.dialog_title, "", self.dialog_filter,
+        )
+
+        if path:
+            self.set_video(path)
+
     def _on_open_folder(self) -> None:
         import os
         import subprocess
@@ -189,9 +202,14 @@ class JapanesePage(_JobPage):
         self.primary_text = "开始生成字幕"
         self.video_path: str | None = None
 
+    dialog_title = "选择视频"
+    dialog_filter = "视频文件 (*.mp4 *.mkv *.avi *.mov *.webm *.flv);;所有文件 (*.*)"
+
     def set_video(self, path: str) -> None:
         self.video_path = path
-        self.set_file(path.rsplit("\\", 1)[-1].rsplit("/", 1)[-1])
+        target = Path(path)
+        self.set_file(target.name)
+        self.log_panel.append("已选择：%s（%s）" % (target.name, _human_size(target)))
 
     def start(self) -> None:
         if not self.video_path:
@@ -217,9 +235,14 @@ class TranslatePage(_JobPage):
         self.primary_text = "开始翻译"
         self.mkv_path: str | None = None
 
+    dialog_title = "选择日语字幕 MKV"
+    dialog_filter = "MKV 视频 (*.mkv);;所有文件 (*.*)"
+
     def set_video(self, path: str) -> None:
         self.mkv_path = path
-        self.set_file(path.rsplit("\\", 1)[-1].rsplit("/", 1)[-1])
+        target = Path(path)
+        self.set_file(target.name)
+        self.log_panel.append("已选择：%s（%s）" % (target.name, _human_size(target)))
 
     def start(self) -> None:
         if not self.mkv_path:
@@ -229,3 +252,48 @@ class TranslatePage(_JobPage):
         self.start_command(
             paths.script_command("main.py", "--translate", self.mkv_path)
         )
+
+
+def _human_size(path: Path) -> str:
+    try:
+        size = path.stat().st_size
+    except OSError:
+        return "未知大小"
+
+    for unit in ("B", "KB", "MB", "GB"):
+        if size < 1024 or unit == "GB":
+            return "%.1f %s" % (size, unit) if unit != "B" else "%d B" % size
+        size /= 1024
+
+    return ""
+
+
+def parse_oneshot(line: str) -> Iterable[tuple]:
+    """一键出片：语音识别 → 断句 → 翻译 → 双语封装，一条命令跑完。"""
+
+    if "=== 第 1 步：语音识别" in line:
+        yield ("progress", 2.0, "语音识别…")
+
+    elif "[WHISPER_PROGRESS]" in line:
+        ratio = _ratio(line, "[WHISPER_PROGRESS]")
+        if ratio is not None:
+            current, total = _counter(line, "[WHISPER_PROGRESS]")
+            yield ("progress", 2.0 + ratio * 48.0, "语音识别 %s / %s" % (current, total))
+
+    elif "=== 第 2 步：生成 SRT" in line:
+        yield ("progress", 52.0, "断句与时间轴…")
+
+    elif "复用已生成的日文字幕" in line:
+        yield ("progress", 56.0, "启动翻译引擎…")
+
+    elif "[TRANSLATE_PROGRESS]" in line:
+        ratio = _ratio(line, "[TRANSLATE_PROGRESS]")
+        if ratio is not None:
+            current, total = _counter(line, "[TRANSLATE_PROGRESS]")
+            yield ("progress", 56.0 + ratio * 30.0, "翻译 %s / %s" % (current, total))
+
+    elif "最后一步：封装双语 MKV" in line:
+        yield ("progress", 88.0, "封装双语 MKV…")
+
+    elif "=== 一键出片完成" in line:
+        yield ("progress", 100.0, "完成")

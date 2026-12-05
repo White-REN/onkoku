@@ -240,11 +240,57 @@ class MainWindow(QMainWindow):
         if home is not None and hasattr(home, "japanese_clicked"):
             home.japanese_clicked.connect(lambda: self.goto("japanese"))
             home.translate_clicked.connect(lambda: self.goto("translate"))
+            self._wire_oneshot(home)
 
         self.stack.setCurrentIndex(self._page_keys.index(self.current_page or "home"))
 
+    def _wire_oneshot(self, home) -> None:
+        """一键出片：横幅按钮跑 main.py --full，进度写回横幅。"""
+        from PySide6.QtWidgets import QFileDialog
+
+        import paths
+        from qtui.controller import JobController
+        from qtui.pages import parse_oneshot
+
+        controller = JobController(parse_oneshot, home)
+        home.oneshot = controller
+
+        def on_progress(value: float, text: str) -> None:
+            home.progress.set(value)
+            home.progress_text.setText("%d%%" % round(value))
+            home.progress_status.setText(text)
+
+        def on_status(state: str) -> None:
+            if state == "running":
+                self.status_dot.set("running")
+            elif state == "error":
+                self.status_dot.set("error")
+            else:
+                self.status_dot.set("ready")
+
+        controller.progress.connect(on_progress)
+        controller.status.connect(on_status)
+
+        def start() -> None:
+            if controller.busy:
+                controller.cancel()
+                return
+
+            path, _ = QFileDialog.getOpenFileName(
+                home, "选择视频", "",
+                "视频文件 (*.mp4 *.mkv *.avi *.mov *.webm *.flv);;所有文件 (*.*)",
+            )
+
+            if not path:
+                return
+
+            home.progress_status.setText("启动…")
+            controller.run("一键出片", paths.script_command("main.py", "--full", path))
+
+        home.start_clicked.connect(start)
+
     def _on_page_status(self, state: str) -> None:
-        self.status.set("running" if state == "running" else
+        self.status_dot.set("running" if state == "running" else
                         "error" if state == "error" else "ready")
 
     def goto(self, key: str) -> None:
