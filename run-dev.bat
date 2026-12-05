@@ -18,6 +18,8 @@ if not exist "%ONKOKU_RUNTIME_DIR%" (
 )
 
 cd /d "%ROOT%"
-"%PY%" "%ROOT%gui.py"
+rem 走 app.py：默认启动 Qt 界面，Qt 起不来会自动退回 Tk 版
+rem 想强制旧界面：set ONKOKU_UI=tk
+"%PY%" "%ROOT%app.py"
 
 if errorlevel 1 pause
