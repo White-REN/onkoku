@@ -227,6 +227,7 @@ class ModelPickerDialog(QDialog):
         self.setMinimumWidth(420)
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
         self._drag_origin = None
+        self._closing = False
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -399,6 +400,38 @@ class ModelPickerDialog(QDialog):
         self._scrim = scrim
 
     def done(self, result: int) -> None:
+        """退场也走动画：淡出 + 轻微下沉，结束后才真正关闭。
+
+        进场有动画、退场直接消失会很突兀——尤其是「确定」和「取消」两条路
+        视觉上完全一样，用户不容易确认操作生效了。
+        """
+        if getattr(self, "_closing", False):
+            return
+
+        self._closing = True
+        self.setEnabled(False)
+
+        fade = QPropertyAnimation(self, b"windowOpacity", self)
+        fade.setDuration(120)
+        fade.setStartValue(self.windowOpacity())
+        fade.setEndValue(0.0)
+        fade.setEasingCurve(QEasingCurve.Type.InCubic)
+
+        start = self.pos()
+        sink = QPropertyAnimation(self, b"pos", self)
+        sink.setDuration(140)
+        sink.setStartValue(start)
+        sink.setEndValue(QPoint(start.x(), start.y() + 8))
+        sink.setEasingCurve(QEasingCurve.Type.InCubic)
+
+        group = QParallelAnimationGroup(self)
+        group.addAnimation(fade)
+        group.addAnimation(sink)
+        group.finished.connect(lambda: self._close_now(result))
+        self._exit_animation = group
+        group.start()
+
+    def _close_now(self, result: int) -> None:
         scrim = getattr(self, "_scrim", None)
 
         if scrim is not None:
