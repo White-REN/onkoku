@@ -30,7 +30,7 @@ from qtui.theme import (
     font_mono,
     font_ui,
 )
-from qtui.widgets import ModelList, SectionHeading, Btn, Card, Chip, Segmented
+from qtui.widgets import ModelBox, SectionHeading, Btn, Card, Chip, Segmented
 def build_hardware_card(parent=None) -> Card:
     card = Card(parent=parent)
     # 竖直方向固定：父级如果没有 addStretch，卡片会被拉长、行距显得很空
@@ -277,16 +277,56 @@ class _ModelCard(Card):
         local_layout.setContentsMargins(0, 0, 0, 0)
         local_layout.setSpacing(0)
 
-        # 模型列表：三档量化，行内容由 settings_data 按真实状态填
-        self.model_list = ModelList(page_local)
-        self.model_list.selected_changed.connect(self.model_selected.emit)
-        self.model_list.action_clicked.connect(self.action_clicked.emit)
-        local_layout.addWidget(self.model_list)
+        # 当前模型：只显示正在用的那个，点开弹窗才看全部（和 Tk 版一致）
+        model_row = QHBoxLayout()
+        model_row.setContentsMargins(0, 0, 0, 0)
+        model_row.setSpacing(12)
 
-        # 兼容旧引用
-        self.model_rows = self.model_list.rows
-        self.total_label = self.model_list.footer_label
-        self.open_dir_btn = self.model_list.open_button
+        model_left = QVBoxLayout()
+        model_left.setContentsMargins(0, 0, 0, 0)
+        model_left.setSpacing(4)
+
+        lbl_model = QLabel("翻译模型", page_local)
+        lbl_model.setFont(font_ui(10))
+        lbl_model.setStyleSheet(f"color: {TEXT}; background: transparent;")
+        model_left.addWidget(lbl_model)
+
+        lbl_model_sub = QLabel("本地 GGUF · llama.cpp", page_local)
+        lbl_model_sub.setFont(font_ui(9))
+        lbl_model_sub.setStyleSheet(f"color: {TEXT_3}; background: transparent;")
+        model_left.addWidget(lbl_model_sub)
+
+        model_row.addLayout(model_left, 1)
+
+        self.model_box = ModelBox(page_local)
+        model_row.addWidget(self.model_box, 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+
+        local_layout.addLayout(model_row)
+        local_layout.addSpacing(12)
+
+        sep_local = QWidget(page_local)
+        sep_local.setFixedHeight(1)
+        sep_local.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        sep_local.setStyleSheet(f"background: {STROKE_SOFT};")
+        local_layout.addWidget(sep_local)
+        local_layout.addSpacing(10)
+
+        footer_row = QHBoxLayout()
+        footer_row.setContentsMargins(0, 0, 0, 0)
+        footer_row.setSpacing(8)
+
+        self.total_label = QLabel("模型总占用", page_local)
+        self.total_label.setFont(font_ui(9))
+        self.total_label.setStyleSheet(f"color: {TEXT_3}; background: transparent;")
+        footer_row.addWidget(self.total_label, 1, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+
+        self.open_dir_btn = Btn("打开目录", style="standard", height=26, padx=12, parent=page_local)
+        footer_row.addWidget(self.open_dir_btn, 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+
+        self.switch_button = Btn("切换模型", style="accent", height=26, padx=14, parent=page_local)
+        footer_row.addWidget(self.switch_button, 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+
+        local_layout.addLayout(footer_row)
 
         self.stack.addWidget(page_local)
 
@@ -350,17 +390,7 @@ class _ModelCard(Card):
         self.stack.addWidget(page_api)
         self.body.addWidget(self.stack)
 
-        self.select_model(0, emit=False)
         self.set_engine("local")
-
-    def select_model(self, index: int, emit: bool = True) -> None:
-        for i, item in enumerate(self.model_rows):
-            item["row"].set_selected(i == index)
-        if emit:
-            self.model_selected.emit(index)
-
-    def _on_row_clicked(self, index: int) -> None:
-        self.select_model(index, emit=True)
 
     def _on_segmented_changed(self, index: int) -> None:
         self.set_engine("api" if index == 1 else "local")

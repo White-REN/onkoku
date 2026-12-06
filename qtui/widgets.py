@@ -38,6 +38,7 @@ from PySide6.QtWidgets import (
 
 from qtui.theme import (
     ACCENT,
+    BG,
     DANGER,
     LAYER,
     LAYER_ALT,
@@ -1279,3 +1280,67 @@ class ModelList(QWidget):
             row.set_selected(row._index == index)
 
         self.selected_changed.emit(index)
+
+
+class ModelBox(QWidget):
+    """当前模型的紧凑选择框：文件名 + 大小 + ▾。
+
+    对应 Tk 版设置页右上角那个小方框——只显示正在用的模型，点开才是完整列表。
+    """
+
+    clicked = Signal()
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setFixedHeight(34)
+        self.setMinimumWidth(240)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+
+        self._hover = False
+
+        row = QHBoxLayout(self)
+        row.setContentsMargins(10, 0, 10, 0)
+        row.setSpacing(8)
+
+        self.name_label = QLabel("未选择模型", self)
+        self.name_label.setFont(font_mono(8))
+        self.name_label.setStyleSheet("color: %s; background: transparent;" % TEXT)
+        row.addWidget(self.name_label, 1, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+
+        self.size_label = QLabel("", self)
+        self.size_label.setFont(font_mono(7))
+        self.size_label.setStyleSheet("color: %s; background: transparent;" % TEXT_3)
+        row.addWidget(self.size_label, 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+
+        self.arrow_label = QLabel("▾", self)
+        self.arrow_label.setFont(font_mono(8))
+        self.arrow_label.setStyleSheet("color: %s; background: transparent;" % TEXT_3)
+        row.addWidget(self.arrow_label, 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+
+    def set_model(self, name: str, size: str = "") -> None:
+        self.name_label.setText(name)
+        self.size_label.setText(size)
+
+    def paintEvent(self, _event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+
+        rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        painter.setBrush(QColor(BG))
+        painter.setPen(QPen(QColor(ACCENT if self._hover else STROKE), 1.0))
+        painter.drawRoundedRect(rect, 6.0, 6.0)
+
+    def enterEvent(self, event) -> None:
+        self._hover = True
+        self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        self._hover = False
+        self.update()
+        super().leaveEvent(event)
+
+    def mousePressEvent(self, event) -> None:
+        self.clicked.emit()
+        super().mousePressEvent(event)
