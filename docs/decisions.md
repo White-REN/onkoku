@@ -1434,3 +1434,8 @@ Gemini 复核补充的三处兜底，已全部加上：
 - `models_setup.download` 已支持 `cancelled` 回调，接上 `threading.Event`；
   中断抛 `InterruptedError`，单独识别为取消而不是失败
 - 取消后 `.part` 保留，按钮显示「继续」；重开弹窗也按 `.part` 判断
+
+## 2026-12-06 第十次构建安装（取消下载）
+
+- 构建 9 分 53 秒（Inno 压缩 454s）
+- 安装退出码 0，exe 时间 14:16，已启动（PID 73608）
