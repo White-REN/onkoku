@@ -426,6 +426,20 @@ def _open_picker(card) -> None:
     def on_download(index: int) -> None:
         _download(card, dialog, entries[index], index)
 
+    # 重开弹窗时，正在下载的那一项要能接着显示进度
+    downloading = getattr(card, "_downloading", None)
+
+    if downloading:
+        index = next(
+            (i for i, e in enumerate(entries) if e["filename"] == downloading), -1
+        )
+
+        if index >= 0 and card._download_percent:
+            dialog.set_progress(index, card._download_percent)
+
+    # 进度回调只认「当前活着的那个弹窗」，不要绑死在首次打开的实例上
+    card._downloading_dialog = dialog
+
     dialog.picked.connect(on_picked)
     dialog.download_requested.connect(on_download)
     dialog.open_folder_clicked.connect(models_setup.open_folder)
@@ -479,8 +493,10 @@ def _download(card, dialog, entry: dict, index: int) -> None:
         # 弹窗可能已经被关掉，进度只存到卡片上，界面能画才画
         card._download_percent = percent
 
-        if _alive(dialog) and dialog.isVisible():
-            dialog.set_progress(index, percent)
+        target = getattr(card, "_downloading_dialog", None) or dialog
+
+        if _alive(target) and target.isVisible():
+            target.set_progress(index, percent)
 
     signals.progress.connect(on_progress)
     signals.done.connect(lambda ok, message: _after_download(card, dialog, entry, index, ok, message))
@@ -495,7 +511,7 @@ def _download(card, dialog, entry: dict, index: int) -> None:
             signals.done.emit(False, str(error)[:80])
             return
 
-        config.update("translation", model=entry["filename"])
+        # 配置不在这里写：弹窗还开着就只预选，等用户按「确定」才落盘
         signals.done.emit(True, "")
 
     threading.Thread(target=work, daemon=True).start()

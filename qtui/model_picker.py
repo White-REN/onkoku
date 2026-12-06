@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import (
     QEasingCurve,
+    QEvent,
     QParallelAnimationGroup,
     QPoint,
     QPropertyAnimation,
@@ -184,7 +185,7 @@ class _PickerRow(QWidget):
     def _refresh_style(self) -> None:
         if self._using:
             bg = LAYER_ALT
-        elif self._hover and self._installed:
+        elif self._hover:
             bg = LAYER_ALT
         else:
             bg = LAYER
@@ -324,8 +325,8 @@ class ModelPickerDialog(QDialog):
         # 当前生效项 = 打开时显示的「当前使用」；selected 用于下载完成后预选
         self._active = next((i for i, d in enumerate(items) if d.get("using")), -1)
         self._pending = self._active if selected is None else selected
-        self._sync_pending()
         self._items = items
+        self._sync_pending()
 
         # 计算列表自然高度，最多展示约 6 行（360px），超出自动滚动
         self._list_container.adjustSize()
@@ -398,6 +399,20 @@ class ModelPickerDialog(QDialog):
         scrim.show()
         scrim.raise_()
         self._scrim = scrim
+        self._scrim_host = host
+
+        # 宿主最大化/还原时遮罩要跟着变，否则会露出一截没压暗的区域
+        host.installEventFilter(self)
+
+    def eventFilter(self, watched, event) -> bool:
+        if (
+            event.type() == QEvent.Type.Resize
+            and getattr(self, "_scrim_host", None) is watched
+            and getattr(self, "_scrim", None) is not None
+        ):
+            self._scrim.setGeometry(watched.rect())
+
+        return super().eventFilter(watched, event)
 
     def done(self, result: int) -> None:
         """退场也走动画：淡出 + 轻微下沉，结束后才真正关闭。
@@ -432,6 +447,12 @@ class ModelPickerDialog(QDialog):
         group.start()
 
     def _close_now(self, result: int) -> None:
+        host = getattr(self, "_scrim_host", None)
+
+        if host is not None:
+            host.removeEventFilter(self)
+            self._scrim_host = None
+
         scrim = getattr(self, "_scrim", None)
 
         if scrim is not None:
