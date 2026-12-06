@@ -333,7 +333,6 @@ def fill_models(card) -> None:
 
     if not getattr(card, "_models_wired", False):
         card._models_wired = True
-        model_box.clicked.connect(lambda: _open_picker(card))
         card.switch_button.clicked.connect(lambda: _open_picker(card))
         card.open_dir_btn.clicked.connect(models_setup.open_folder)
 
