@@ -127,7 +127,8 @@ class _PickerRow(QWidget):
         note_text = data.get("note", "").strip()
         sub_parts = [p for p in (size_text, note_text) if p]
 
-        self.note = QLabel(" · ".join(sub_parts), self)
+        self._base_note = " · ".join(sub_parts)
+        self.note = QLabel(self._base_note, self)
         self.note.setFont(font_mono(8))
         self.note.setStyleSheet(f"color: {TEXT_3}; background: transparent;")
         info_col.addWidget(self.note)
@@ -150,12 +151,16 @@ class _PickerRow(QWidget):
 
         self._refresh_style()
 
-    def set_progress(self, percent: float) -> None:
+    def set_progress(self, percent: float, detail: str = "") -> None:
         self._downloading = True
         self.button.setVisible(False)
         self.status_label.setVisible(True)
         self.status_label.setText(f"{round(percent * 100)}%")
         self.status_label.setStyleSheet(f"color: {ACCENT}; background: transparent;")
+
+        # 副标题临时让位给「3.2 MB/s · 剩余 2 分 10 秒」，下完由 set_items 重填
+        if detail:
+            self.note.setText(detail)
 
     def set_selected(self, selected: bool) -> None:
         """只改视觉选中态，不动配置——应用与否由底部「确定」决定。"""
@@ -177,6 +182,7 @@ class _PickerRow(QWidget):
         self.status_label.setVisible(False)
         self.button.setText("重试")
         self.button.setVisible(True)
+        self.note.setText(self._base_note)
 
     def _on_download_clicked(self) -> None:
         if not self._downloading:
@@ -334,9 +340,9 @@ class ModelPickerDialog(QDialog):
         self._scroll.setFixedHeight(min(max(content_h, 64), 360))
         self.adjustSize()
 
-    def set_progress(self, index: int, percent: float) -> None:
+    def set_progress(self, index: int, percent: float, detail: str = "") -> None:
         if 0 <= index < len(self.rows):
-            self.rows[index].set_progress(percent)
+            self.rows[index].set_progress(percent, detail)
 
     def center_on(self, host: QWidget | None = None) -> None:
         """居中显示在宿主窗口上。

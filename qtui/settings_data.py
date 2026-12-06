@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import threading
+import time
 from pathlib import Path
 
 from PySide6.QtCore import QObject, QTimer, Signal
@@ -461,7 +462,7 @@ def _recommend_key(total_mib: int | None) -> str:
 class _DownloadSignals(QObject):
     """下载线程回主线程用的信号。"""
 
-    progress = Signal(float)
+    progress = Signal(float, str)   # (百分比, 细节：速度 · 预计剩余)
     done = Signal(bool, str)
 
 
@@ -489,24 +490,62 @@ def _download(card, dialog, entry: dict, index: int) -> None:
     signals = _DownloadSignals(card)
     card._download_signals = signals
 
-    def on_progress(percent: float) -> None:
-        # 弹窗可能已经被关掉，进度只存到卡片上，界面能画才画
+    stats = {"t": time.monotonic(), "done": 0.0, "speed": 0.0}
+
+    def on_report(done: int, total: int) -> None:
+        """download() 的原生回调：只给已下字节和总字节，速度和剩余在这里算。"""
+        now = time.monotonic()
+        elapsed = now - stats["t"]
+        moved = done - stats["done"]
+
+        # 0.4 秒内不重算，避免每 256KB 都抖一下
+        if elapsed >= 0.4:
+            instant = moved / elapsed if elapsed > 0 else 0.0
+            # 指数平滑：起步别跳到离谱的数，网络抖动时也别乱跳
+            stats["speed"] = instant if not stats["speed"] else stats["speed"] * 0.7 + instant * 0.3
+            stats["t"] = now
+            stats["done"] = float(done)
+
+        percent = done / total if total else 0.0
+        speed = stats["speed"]
+
+        card._download_percent = percent
+        card._download_speed = speed
+
+        detail = ""
+
+        if speed > 1024:
+            detail = "%s/s" % human_size(speed)
+
+            if total and speed:
+                left = max(0, total - done) / speed
+                detail += " · 剩余 %s" % _format_seconds(left)
+
+        target = getattr(card, "_downloading_dialog", None) or dialog
+
+        if _alive(target) and target.isVisible():
+            try:
+                target.set_progress(index, percent, detail)
+            except RuntimeError:
+                pass
+
+    def push(percent: float, detail: str) -> None:
         card._download_percent = percent
 
         target = getattr(card, "_downloading_dialog", None) or dialog
 
         if _alive(target) and target.isVisible():
-            target.set_progress(index, percent)
+            try:
+                target.set_progress(index, percent, detail)
+            except RuntimeError:
+                pass
 
-    signals.progress.connect(on_progress)
+    signals.progress.connect(push)
     signals.done.connect(lambda ok, message: _after_download(card, dialog, entry, index, ok, message))
 
     def work() -> None:
         try:
-            models_setup.download(
-                entry,
-                on_progress=lambda p, done, total: signals.progress.emit(p),
-            )
+            models_setup.download(entry, on_progress=on_report)
         except Exception as error:
             signals.done.emit(False, str(error)[:80])
             return
@@ -545,3 +584,16 @@ def _after_download(card, dialog, entry: dict, index: int, ok: bool, message: st
             pass
 
     fill_models(card)
+
+
+def _format_seconds(seconds: float) -> str:
+    """把秒数变成「2 分 10 秒」这种，超过一小时才显示小时。"""
+    seconds = int(max(0, seconds))
+
+    if seconds >= 3600:
+        return "%d 小时 %d 分" % (seconds // 3600, (seconds % 3600) // 60)
+
+    if seconds >= 60:
+        return "%d 分 %d 秒" % (seconds // 60, seconds % 60)
+
+    return "%d 秒" % seconds
