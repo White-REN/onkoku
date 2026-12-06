@@ -155,7 +155,10 @@ class _PickerRow(QWidget):
         self._downloading = True
         self.button.setVisible(False)
         self.status_label.setVisible(True)
-        self.status_label.setText(f"{round(percent * 100)}%")
+        # 3.6GB 下前几分钟百分比还是 0，显示一位小数才看得出在动
+        self.status_label.setText(
+            "%.1f%%" % (percent * 100) if percent < 0.01 else "%d%%" % round(percent * 100)
+        )
         self.status_label.setStyleSheet(f"color: {ACCENT}; background: transparent;")
 
         # 副标题临时让位给「3.2 MB/s · 剩余 2 分 10 秒」，下完由 set_items 重填
@@ -355,12 +358,14 @@ class ModelPickerDialog(QDialog):
         target = host.window() if isinstance(host, QWidget) else None
 
         if target is not None and target.isVisible():
-            rect = target.frameGeometry()
+            # 用客户区而不是 frameGeometry：后者含标题栏和边框，会让弹窗整体偏上
+            top_left = target.mapToGlobal(QPoint(0, 0))
+            center = top_left + QPoint(target.width() // 2, target.height() // 2)
         else:
-            rect = QGuiApplication.primaryScreen().availableGeometry()
+            center = QGuiApplication.primaryScreen().availableGeometry().center()
 
-        x = rect.center().x() - self.width() // 2
-        y = rect.center().y() - self.height() // 2
+        x = center.x() - self.width() // 2
+        y = center.y() - self.height() // 2
 
         self._show_scrim(target)
         self.move(x, y + 10)          # 起手往下压 10px，动画里升到位
