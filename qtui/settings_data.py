@@ -319,8 +319,14 @@ def fill_models(card) -> None:
         except OSError:
             size_text = ""
 
+    previous = getattr(card, "_shown_model", None)
     name_label.setText(active or "未选择模型")
     card.model_size_label.setText(size_text)
+
+    if previous is not None and previous != active:
+        _fade_model_value(card)
+
+    card._shown_model = active
 
     total = 0
 
@@ -643,3 +649,29 @@ def _cancel_download(card) -> None:
 
     if event is not None:
         event.set()
+
+
+def _fade_model_value(card) -> None:
+    """切换模型后让卡片上的模型名淡入一次，代替硬切。"""
+    from PySide6.QtCore import QEasingCurve, QPropertyAnimation
+    from PySide6.QtWidgets import QGraphicsOpacityEffect
+
+    animations = []
+
+    for label in (card.model_name_label, card.model_size_label):
+        effect = QGraphicsOpacityEffect(label)
+        effect.setOpacity(0.0)
+        label.setGraphicsEffect(effect)
+
+        animation = QPropertyAnimation(effect, b"opacity", label)
+        animation.setDuration(200)
+        animation.setStartValue(0.0)
+        animation.setEndValue(1.0)
+        animation.setEasingCurve(QEasingCurve.Type.OutCubic)
+        animation.finished.connect(lambda lbl=label: lbl.setGraphicsEffect(None))
+        animation.start()
+
+        animations.append(animation)
+
+    # 必须留住引用，否则动画对象被回收，效果直接跳到终态
+    card._model_fade = animations

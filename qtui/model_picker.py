@@ -19,6 +19,7 @@ from PySide6.QtCore import (
 from PySide6.QtGui import QColor, QGuiApplication, QPainter, QPen
 from PySide6.QtWidgets import (
     QDialog,
+    QGraphicsOpacityEffect,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -29,6 +30,16 @@ from PySide6.QtWidgets import (
 
 from qtui.theme import ACCENT, LAYER, LAYER_ALT, STROKE, TEXT, TEXT_2, TEXT_3, font_mono, font_ui
 from qtui.widgets import Btn
+
+
+def _alive_widget(widget) -> bool:
+    """包装对象是否仍指向活着的 C++ 对象（弹窗用了 WA_DeleteOnClose）。"""
+    try:
+        import shiboken6
+
+        return widget is not None and shiboken6.isValid(widget)
+    except Exception:
+        return widget is not None
 
 
 class _DialogFrame(QWidget):
@@ -72,6 +83,7 @@ class _PickerRow(QWidget):
         self._using = bool(data.get("using", False))
         self._installed = bool(data.get("installed", True))
         self._downloading = False
+        self._cancelling = False
         self._hover = False
 
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
@@ -164,6 +176,8 @@ class _PickerRow(QWidget):
         # 3.6GB 下前几分钟百分比还是 0，显示一位小数才看得出在动
         pct = "%.1f%%" % (percent * 100) if percent < 0.01 else "%d%%" % round(percent * 100)
         self.note.setText("%s · %s" % (pct, detail) if detail else pct)
+        # 进度行用强调色，和静态说明区分开
+        self.note.setStyleSheet(f"color: {ACCENT}; background: transparent;")
 
     def set_selected(self, selected: bool) -> None:
         """只改视觉选中态，不动配置——应用与否由底部「确定」决定。"""
@@ -184,11 +198,20 @@ class _PickerRow(QWidget):
         self._downloading = False
         self.status_label.setVisible(False)
         self.button.setText("重试")
+        self.button.set_state("normal")
         self.button.setVisible(True)
         self.note.setText(self._base_note)
+        self.note.setStyleSheet(f"color: {TEXT_3}; background: transparent;")
 
     def _on_button_clicked(self) -> None:
         if self._downloading:
+            # 取消只发一次：按钮立刻失效，避免连点堆一串取消信号
+            if getattr(self, "_cancelling", False):
+                return
+
+            self._cancelling = True
+            self.button.setText("正在取消…")
+            self.button.set_state("disabled")
             self.cancel_clicked.emit(self._index)
         else:
             self.download_clicked.emit(self._index)
@@ -203,10 +226,13 @@ class _PickerRow(QWidget):
 
     def set_cancelled(self) -> None:
         self._downloading = False
+        self._cancelling = False
         self.button.setText("继续" if self._partial else "下载")
+        self.button.set_state("normal")
         self.button.setVisible(True)
         self.status_label.setVisible(False)
         self.note.setText(self._base_note)
+        self.note.setStyleSheet(f"color: {TEXT_3}; background: transparent;")
 
     def _refresh_style(self) -> None:
         if self._using:
@@ -388,13 +414,19 @@ class ModelPickerDialog(QDialog):
 
         self._show_scrim(target)
         self.move(x, y + 10)          # 起手往下压 10px，动画里升到位
-        self.setWindowOpacity(0.0)
+
+        # 用底板自身的透明度做淡入：窗口级 windowOpacity 在部分 Windows
+        # 组合环境下首帧会直接给成不透明，看起来就像"没动画"
+        effect = QGraphicsOpacityEffect(self.card)
+        effect.setOpacity(0.0)
+        self.card.setGraphicsEffect(effect)
+
         self.show()
         self.raise_()
         self.activateWindow()
 
         # 淡入 + 上浮，150ms 就够；太慢会挡手
-        fade = QPropertyAnimation(self, b"windowOpacity", self)
+        fade = QPropertyAnimation(effect, b"opacity", self)
         fade.setDuration(150)
         fade.setStartValue(0.0)
         fade.setEndValue(1.0)
@@ -409,6 +441,12 @@ class ModelPickerDialog(QDialog):
         group = QParallelAnimationGroup(self)
         group.addAnimation(fade)
         group.addAnimation(rise)
+
+        def drop_effect() -> None:
+            if _alive_widget(self.card):
+                self.card.setGraphicsEffect(None)
+
+        group.finished.connect(drop_effect)
         group.start()
 
         self._enter_animation = group
@@ -456,9 +494,13 @@ class ModelPickerDialog(QDialog):
         self._closing = True
         self.setEnabled(False)
 
-        fade = QPropertyAnimation(self, b"windowOpacity", self)
+        effect = QGraphicsOpacityEffect(self.card)
+        effect.setOpacity(1.0)
+        self.card.setGraphicsEffect(effect)
+
+        fade = QPropertyAnimation(effect, b"opacity", self)
         fade.setDuration(120)
-        fade.setStartValue(self.windowOpacity())
+        fade.setStartValue(1.0)
         fade.setEndValue(0.0)
         fade.setEasingCurve(QEasingCurve.Type.InCubic)
 
