@@ -405,6 +405,13 @@ def _picker_items(card=None) -> tuple[list[dict], list[dict]]:
 def _open_picker(card) -> None:
     from qtui.model_picker import ModelPickerDialog
 
+    existing = getattr(card, "_picker", None)
+
+    if existing is not None and _alive(existing) and existing.isVisible():
+        existing.raise_()
+        existing.activateWindow()
+        return
+
     items, entries = _picker_items(card)
 
     dialog = ModelPickerDialog(card.window())
@@ -445,15 +452,39 @@ class _DownloadSignals(QObject):
     done = Signal(bool, str)
 
 
+def _alive(widget) -> bool:
+    """包装对象是否还指向活着的 C++ 对象（弹窗用了 WA_DeleteOnClose）。"""
+    try:
+        import shiboken6
+
+        return shiboken6.isValid(widget)
+    except Exception:
+        return widget is not None
+
+
 def _download(card, dialog, entry: dict, index: int) -> None:
     if not entry.get("url"):
         return
 
+    # 同一个文件已经在下载就别再起一个线程
+    if getattr(card, "_downloading", None) == entry["filename"]:
+        return
+
+    card._downloading = entry["filename"]
+    card._download_percent = 0.0
+
     signals = _DownloadSignals(card)
     card._download_signals = signals
 
-    signals.progress.connect(lambda percent: dialog.set_progress(index, percent))
-    signals.done.connect(lambda ok, message: _after_download(card, dialog, entry, ok, message))
+    def on_progress(percent: float) -> None:
+        # 弹窗可能已经被关掉，进度只存到卡片上，界面能画才画
+        card._download_percent = percent
+
+        if _alive(dialog) and dialog.isVisible():
+            dialog.set_progress(index, percent)
+
+    signals.progress.connect(on_progress)
+    signals.done.connect(lambda ok, message: _after_download(card, dialog, entry, index, ok, message))
 
     def work() -> None:
         try:
@@ -471,15 +502,27 @@ def _download(card, dialog, entry: dict, index: int) -> None:
     threading.Thread(target=work, daemon=True).start()
 
 
-def _after_download(card, dialog, entry: dict, ok: bool, message: str) -> None:
+def _after_download(card, dialog, entry: dict, index: int, ok: bool, message: str) -> None:
+    card._downloading = None
+    card._download_percent = 0.0
+
     if ok:
-        try:
-            dialog.accept()
-        except RuntimeError:
-            pass
+        if _alive(dialog):
+            try:
+                dialog.accept()
+            except RuntimeError:
+                pass
 
         fill_models(card)
         return
 
     print("[models] 下载失败:", message)
+
+    # 弹窗还开着就把那一行恢复成「重试」，否则用户会卡在百分比上
+    if _alive(dialog) and dialog.isVisible():
+        try:
+            dialog.rows[index].set_failed()
+        except (RuntimeError, IndexError):
+            pass
+
     fill_models(card)

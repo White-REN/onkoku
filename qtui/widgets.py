@@ -1281,39 +1281,3 @@ class ModelList(QWidget):
 
         self.selected_changed.emit(index)
 
-
-class ModelBox(QWidget):
-    """当前模型的紧凑展示框：文件名 + 大小。"""
-
-    def __init__(self, parent: QWidget | None = None):
-        super().__init__(parent)
-        self.setFixedHeight(34)
-        self.setMinimumWidth(240)
-        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
-
-        row = QHBoxLayout(self)
-        row.setContentsMargins(10, 0, 10, 0)
-        row.setSpacing(8)
-
-        self.name_label = QLabel("未选择模型", self)
-        self.name_label.setFont(font_mono(8))
-        self.name_label.setStyleSheet("color: %s; background: transparent;" % TEXT)
-        row.addWidget(self.name_label, 1, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
-
-        self.size_label = QLabel("", self)
-        self.size_label.setFont(font_mono(7))
-        self.size_label.setStyleSheet("color: %s; background: transparent;" % TEXT_3)
-        row.addWidget(self.size_label, 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-
-    def set_model(self, name: str, size: str = "") -> None:
-        self.name_label.setText(name)
-        self.size_label.setText(size)
-
-    def paintEvent(self, _event) -> None:
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-
-        rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
-        painter.setBrush(QColor(BG))
-        painter.setPen(QPen(QColor(STROKE), 1.0))
-        painter.drawRoundedRect(rect, 6.0, 6.0)

@@ -130,6 +130,13 @@ class _PickerRow(QWidget):
         self.status_label.setText(f"{round(percent * 100)}%")
         self.status_label.setStyleSheet(f"color: {ACCENT}; background: transparent;")
 
+    def set_failed(self) -> None:
+        """下载失败：右侧恢复成可点的「重试」，别让用户卡在百分比上。"""
+        self._downloading = False
+        self.status_label.setVisible(False)
+        self.button.setText("重试")
+        self.button.setVisible(True)
+
     def _on_download_clicked(self) -> None:
         if not self._downloading:
             self.download_clicked.emit(self._index)
@@ -160,9 +167,12 @@ class _PickerRow(QWidget):
         super().leaveEvent(event)
 
     def mousePressEvent(self, event) -> None:
-        # 仅允许点击已安装模型进行切换，未安装模型需点右侧「下载」按钮
-        if event.button() == Qt.MouseButton.LeftButton and self._installed:
-            self.clicked.emit(self._index)
+        if event.button() == Qt.MouseButton.LeftButton:
+            # 已装 → 切换；未装 → 等同于点「下载」，避免整行点了没反应
+            if self._installed:
+                self.clicked.emit(self._index)
+            else:
+                self._on_download_clicked()
         super().mousePressEvent(event)
 
 class ModelPickerDialog(QDialog):
@@ -180,6 +190,8 @@ class ModelPickerDialog(QDialog):
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.setModal(True)
         self.setMinimumWidth(420)
+        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
+        self._drag_origin = None
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -206,6 +218,8 @@ class ModelPickerDialog(QDialog):
         note.setStyleSheet(f"color: {TEXT_3}; background: transparent;")
         head.addWidget(note)
 
+        # 无边框窗口默认不能拖；让标题栏不拦截鼠标，交给弹窗自己移动
+        head_wrap.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self.card.body.addWidget(head_wrap)
         self.card.body.addWidget(_make_divider(self.card))
 
@@ -293,6 +307,22 @@ class ModelPickerDialog(QDialog):
             rect.center().y() - self.height() // 2,
         )
         self.show()
+        self.raise_()
+        self.activateWindow()
+
+    def mousePressEvent(self, event) -> None:
+        if event.button() == Qt.MouseButton.LeftButton and event.position().y() <= 44:
+            self._drag_origin = event.globalPosition().toPoint() - self.frameGeometry().topLeft()
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event) -> None:
+        if self._drag_origin is not None and event.buttons() & Qt.MouseButton.LeftButton:
+            self.move(event.globalPosition().toPoint() - self._drag_origin)
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:
+        self._drag_origin = None
+        super().mouseReleaseEvent(event)
 
     def _on_row_clicked(self, index: int) -> None:
         self.picked.emit(index)

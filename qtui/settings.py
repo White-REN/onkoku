@@ -30,7 +30,7 @@ from qtui.theme import (
     font_mono,
     font_ui,
 )
-from qtui.widgets import ModelBox, SectionHeading, Btn, Card, Chip, Segmented
+from qtui.widgets import SectionHeading, Btn, Card, Chip, Segmented
 def build_hardware_card(parent=None) -> Card:
     card = Card(parent=parent)
     # 竖直方向固定：父级如果没有 addStretch，卡片会被拉长、行距显得很空
