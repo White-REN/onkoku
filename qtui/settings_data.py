@@ -353,9 +353,8 @@ def _picker_items(card=None) -> tuple[list[dict], list[dict]]:
         is_installed = filename in installed
         using = filename == active
 
-        if using:
-            badge, badge_color = "使用中", ACCENT
-        elif is_installed:
+        if is_installed:
+            # 「使用中」交给弹窗右侧的状态位表达，徽章只标安装情况
             badge, badge_color = "已安装", TEXT_2
         elif entry["key"] == recommended:
             badge, badge_color = "推荐", ACCENT
@@ -507,13 +506,17 @@ def _after_download(card, dialog, entry: dict, index: int, ok: bool, message: st
     card._download_percent = 0.0
 
     if ok:
-        if _alive(dialog):
+        # 下载完成后不自动切换：把它标为「已安装」并预选，等用户按「确定」
+        if _alive(dialog) and dialog.isVisible():
+            items, _entries = _picker_items(card)
             try:
-                dialog.accept()
+                dialog.set_items(items, selected=index)
             except RuntimeError:
                 pass
+        else:
+            config.update("translation", model=entry["filename"])
+            fill_models(card)
 
-        fill_models(card)
         return
 
     print("[models] 下载失败:", message)

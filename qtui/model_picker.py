@@ -156,6 +156,20 @@ class _PickerRow(QWidget):
         self.status_label.setText(f"{round(percent * 100)}%")
         self.status_label.setStyleSheet(f"color: {ACCENT}; background: transparent;")
 
+    def set_selected(self, selected: bool) -> None:
+        """只改视觉选中态，不动配置——应用与否由底部「确定」决定。"""
+        self._using = selected
+        self.mark.setText("●" if selected else ("○" if self._installed else "◌"))
+        self.mark.setStyleSheet(
+            f"color: {ACCENT if selected else (TEXT_2 if self._installed else TEXT_3)};"
+            "background: transparent;"
+        )
+        self.title.setStyleSheet(
+            f"color: {TEXT if (selected or self._installed) else TEXT_2};"
+            "background: transparent;"
+        )
+        self._refresh_style()
+
     def set_failed(self) -> None:
         """下载失败：右侧恢复成可点的「重试」，别让用户卡在百分比上。"""
         self._downloading = False
@@ -280,11 +294,17 @@ class ModelPickerDialog(QDialog):
         self.cancel_button.clicked.connect(self.reject)
         footer.addWidget(self.cancel_button)
 
+        # 选中不等于应用：点行只是打勾，按这里才写入配置
+        self.confirm_button = Btn("确定", style="accent", height=26, padx=16, parent=footer_wrap)
+        self.confirm_button.set_state("disabled")
+        self.confirm_button.clicked.connect(self._on_confirm)
+        footer.addWidget(self.confirm_button)
+
         self.card_layout.addWidget(footer_wrap)
 
         self.rows: list[_PickerRow] = []
 
-    def set_items(self, items: list[dict]) -> None:
+    def set_items(self, items: list[dict], selected: int | None = None) -> None:
         while self._rows_layout.count():
             entry = self._rows_layout.takeAt(0)
             widget = entry.widget()
@@ -299,6 +319,12 @@ class ModelPickerDialog(QDialog):
             row.download_clicked.connect(self.download_requested.emit)
             self._rows_layout.addWidget(row)
             self.rows.append(row)
+
+        # 当前生效项 = 打开时显示的「当前使用」；selected 用于下载完成后预选
+        self._active = next((i for i, d in enumerate(items) if d.get("using")), -1)
+        self._pending = self._active if selected is None else selected
+        self._sync_pending()
+        self._items = items
 
         # 计算列表自然高度，最多展示约 6 行（360px），超出自动滚动
         self._list_container.adjustSize()
@@ -396,5 +422,38 @@ class ModelPickerDialog(QDialog):
         super().mouseReleaseEvent(event)
 
     def _on_row_clicked(self, index: int) -> None:
-        self.picked.emit(index)
+        if index == self._pending:
+            return
+
+        self._pending = index
+        self._sync_pending()
+
+    def _sync_pending(self) -> None:
+        for row in self.rows:
+            selected = row._index == self._pending
+            is_active = row._index == self._active
+
+            row.set_selected(selected)
+
+            # 「当前使用」只给真正在用的那行；新选中的用「将使用」区分
+            if is_active:
+                text, color = "当前使用", ACCENT
+            elif selected:
+                text, color = "将使用", TEXT_2
+            else:
+                text, color = "", TEXT_3
+
+            row.status_label.setText(text)
+            row.status_label.setStyleSheet(f"color: {color}; background: transparent;")
+            row.status_label.setVisible(bool(text))
+
+        # 选中的就是当前在用的那个，没有可应用的改动
+        can_apply = self._pending >= 0 and self._pending != self._active
+        self.confirm_button.set_state("normal" if can_apply else "disabled")
+
+    def _on_confirm(self) -> None:
+        if self._pending < 0:
+            return
+
+        self.picked.emit(self._pending)
         self.accept()
