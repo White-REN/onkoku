@@ -6,8 +6,16 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QPoint, Qt, Signal
-from PySide6.QtGui import QGuiApplication
+from PySide6.QtCore import (
+    QEasingCurve,
+    QParallelAnimationGroup,
+    QPoint,
+    QPropertyAnimation,
+    QRectF,
+    Qt,
+    Signal,
+)
+from PySide6.QtGui import QColor, QGuiApplication, QPainter, QPen
 from PySide6.QtWidgets import (
     QDialog,
     QFrame,
@@ -19,7 +27,30 @@ from PySide6.QtWidgets import (
 )
 
 from qtui.theme import ACCENT, LAYER, LAYER_ALT, STROKE, TEXT, TEXT_2, TEXT_3, font_mono, font_ui
-from qtui.widgets import Btn, Card
+from qtui.widgets import Btn
+
+
+class _DialogFrame(QWidget):
+    """弹窗底板：圆角 12、1px 描边、抗锯齿自绘。
+
+    原来直接复用 Card，半径是全局的 10，和弹窗这种"浮层"不匹配；
+    而且 Card 的绘制没有为无边框窗口调过边距，边缘会有半像素错位。
+    """
+
+    def __init__(self, parent: QWidget | None = None, radius: float = 12.0):
+        super().__init__(parent)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self._radius = radius
+
+    def paintEvent(self, _event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+
+        # 内缩半像素，1px 描边才不会糊成两像素
+        rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        painter.setBrush(QColor(LAYER))
+        painter.setPen(QPen(QColor(STROKE), 1.0))
+        painter.drawRoundedRect(rect, self._radius, self._radius)
 
 def _make_divider(parent: QWidget) -> QFrame:
     line = QFrame(parent)
@@ -83,13 +114,8 @@ class _PickerRow(QWidget):
             badge_color = data.get("badge_color", ACCENT)
             badge_label = QLabel(badge, self)
             badge_label.setFont(font_mono(7, bold=True))
-            badge_label.setStyleSheet(
-                f"color: {badge_color};"
-                f"background: {LAYER_ALT};"
-                f"border: 1px solid {STROKE};"
-                f"border-radius: 4px;"
-                f"padding: 1px 5px;"
-            )
+            # 只上颜色，不加底和框——之前每个字都被圈在圆角矩形里，很吵
+            badge_label.setStyleSheet(f"color: {badge_color}; background: transparent;")
             title_row.addWidget(badge_label)
 
         title_row.addStretch(1)
@@ -144,17 +170,12 @@ class _PickerRow(QWidget):
     def _refresh_style(self) -> None:
         if self._using:
             bg = LAYER_ALT
-            border = f"1px solid {STROKE}"
         elif self._hover and self._installed:
             bg = LAYER_ALT
-            border = "1px solid transparent"
         else:
             bg = LAYER
-            border = "1px solid transparent"
 
-        self.setStyleSheet(
-            f"background: {bg}; border: {border}; border-radius: 8px;"
-        )
+        self.setStyleSheet(f"background: {bg}; border-radius: 8px;")
 
     def enterEvent(self, event) -> None:
         self._hover = True
@@ -196,11 +217,13 @@ class ModelPickerDialog(QDialog):
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
 
-        self.card = Card(self)
-        self.card.set_outline(STROKE)
+        self.card = _DialogFrame(self)
         outer.addWidget(self.card)
-        self.card.body.setContentsMargins(0, 0, 0, 0)
-        self.card.body.setSpacing(0)
+        # 底板自己排内容，不再借用 Card 的 body 布局
+        self.card_layout = QVBoxLayout(self.card)
+        self.card_layout.setContentsMargins(0, 0, 0, 0)
+        self.card_layout.setSpacing(0)
+        body = self.card_layout
 
         # ── 顶部标题栏 ──
         head_wrap = QWidget(self.card)
@@ -220,8 +243,8 @@ class ModelPickerDialog(QDialog):
 
         # 无边框窗口默认不能拖；让标题栏不拦截鼠标，交给弹窗自己移动
         head_wrap.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
-        self.card.body.addWidget(head_wrap)
-        self.card.body.addWidget(_make_divider(self.card))
+        self.card_layout.addWidget(head_wrap)
+        self.card_layout.addWidget(_make_divider(self.card))
 
         # ── 中部模型列表（带最大高度滚动兜底） ──
         self._scroll = QScrollArea(self.card)
@@ -237,9 +260,9 @@ class ModelPickerDialog(QDialog):
         self._rows_layout.setSpacing(4)
 
         self._scroll.setWidget(self._list_container)
-        self.card.body.addWidget(self._scroll)
+        self.card_layout.addWidget(self._scroll)
 
-        self.card.body.addWidget(_make_divider(self.card))
+        self.card_layout.addWidget(_make_divider(self.card))
 
         # ── 底部操作栏 ──
         footer_wrap = QWidget(self.card)
@@ -257,7 +280,7 @@ class ModelPickerDialog(QDialog):
         self.cancel_button.clicked.connect(self.reject)
         footer.addWidget(self.cancel_button)
 
-        self.card.body.addWidget(footer_wrap)
+        self.card_layout.addWidget(footer_wrap)
 
         self.rows: list[_PickerRow] = []
 
@@ -302,13 +325,61 @@ class ModelPickerDialog(QDialog):
         else:
             rect = QGuiApplication.primaryScreen().availableGeometry()
 
-        self.move(
-            rect.center().x() - self.width() // 2,
-            rect.center().y() - self.height() // 2,
-        )
+        x = rect.center().x() - self.width() // 2
+        y = rect.center().y() - self.height() // 2
+
+        self._show_scrim(target)
+        self.move(x, y + 10)          # 起手往下压 10px，动画里升到位
+        self.setWindowOpacity(0.0)
         self.show()
         self.raise_()
         self.activateWindow()
+
+        # 淡入 + 上浮，150ms 就够；太慢会挡手
+        fade = QPropertyAnimation(self, b"windowOpacity", self)
+        fade.setDuration(150)
+        fade.setStartValue(0.0)
+        fade.setEndValue(1.0)
+        fade.setEasingCurve(QEasingCurve.Type.OutCubic)
+
+        rise = QPropertyAnimation(self, b"pos", self)
+        rise.setDuration(170)
+        rise.setStartValue(QPoint(x, y + 10))
+        rise.setEndValue(QPoint(x, y))
+        rise.setEasingCurve(QEasingCurve.Type.OutCubic)
+
+        group = QParallelAnimationGroup(self)
+        group.addAnimation(fade)
+        group.addAnimation(rise)
+        group.start()
+
+        self._enter_animation = group
+
+    def _show_scrim(self, host: QWidget | None) -> None:
+        """宿主窗口铺一层半透明遮罩。
+
+        弹窗底色和页面底色都接近纯黑，不遮一下就是"融在一起"，
+        用户分不清哪层是模态的。
+        """
+        if host is None:
+            return
+
+        scrim = QWidget(host)
+        scrim.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        scrim.setStyleSheet("background: rgba(0, 0, 0, 130);")
+        scrim.setGeometry(host.rect())
+        scrim.show()
+        scrim.raise_()
+        self._scrim = scrim
+
+    def done(self, result: int) -> None:
+        scrim = getattr(self, "_scrim", None)
+
+        if scrim is not None:
+            scrim.deleteLater()
+            self._scrim = None
+
+        super().done(result)
 
     def mousePressEvent(self, event) -> None:
         if event.button() == Qt.MouseButton.LeftButton and event.position().y() <= 44:
