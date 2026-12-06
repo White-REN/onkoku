@@ -1457,3 +1457,23 @@ Gemini 复核补充的三处兜底，已全部加上：
 
 - 构建 5 分 51 秒，Onkoku-2.7.0-Setup.exe
 - 安装退出码 0，exe 时间 16:52，已启动（PID 83244）
+
+## 2026-12-06 重开弹窗后下载状态丢失
+
+用户反馈：下载中关掉弹窗再打开，那一行又变回「下载/继续」，点了也没反应
+（因为 `_download` 里对重复下载是静默 return）。
+
+三处根因：
+1. `_open_picker` 只在 `card._download_percent` 非零时才恢复进度。刚点下就关窗，
+   percent 还是 0，于是显示成「下载」
+2. 重复点击分支只是 `return`，没有把「正在下」画出来，用户看到按钮能点却没反应
+3. `_after_download` 用的是发起下载时捕获的旧 dialog（WA_DeleteOnClose 早已销毁），
+   新弹窗里的「正在取消…」永远不复位
+
+改法：先记下当前弹窗再恢复状态；只要有 `_downloading` 就 `set_connecting()`；
+结束回调改认 `card._downloading_dialog`。顺带修了两个自己引入的小错：
+`card._download_detail = detail` 插在 detail 计算之前（NameError）、
+整行点击还在调已改名的 `_on_download_clicked`。
+
+实测：下载中关窗 → 重开按钮就是「取消」、副标题带进度且持续更新
+（0.1% · 1.1 MB/s → 811 KB/s）→ 点取消变「正在取消…」→ 落地复位「下载」。

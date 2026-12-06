@@ -435,7 +435,13 @@ def _open_picker(card) -> None:
     def on_download(index: int) -> None:
         _download(card, dialog, entries[index], index)
 
-    # 重开弹窗时，正在下载的那一项要能接着显示进度
+    # 进度回调只认「当前活着的那个弹窗」，不要绑死在首次打开的实例上。
+    # 顺序很重要：先把当前弹窗记下来，再恢复状态，否则恢复的状态没人接力。
+    card._downloading_dialog = dialog
+
+    # 重开弹窗时：只要还在下，那一行必须是「取消」状态。
+    # 原来只在 percent 非零时才恢复，刚开始下（0%）就会显示成「下载/继续」，
+    # 用户以为断了又点一次，而 _download 又会因为重复而直接 return。
     downloading = getattr(card, "_downloading", None)
 
     if downloading:
@@ -443,11 +449,13 @@ def _open_picker(card) -> None:
             (i for i, e in enumerate(entries) if e["filename"] == downloading), -1
         )
 
-        if index >= 0 and card._download_percent:
-            dialog.set_progress(index, card._download_percent)
+        if 0 <= index < len(dialog.rows):
+            row = dialog.rows[index]
 
-    # 进度回调只认「当前活着的那个弹窗」，不要绑死在首次打开的实例上
-    card._downloading_dialog = dialog
+            if card._download_percent:
+                row.set_progress(card._download_percent, card._download_detail)
+            else:
+                row.set_connecting()
 
     dialog.picked.connect(on_picked)
     dialog.download_requested.connect(on_download)
@@ -489,8 +497,19 @@ def _download(card, dialog, entry: dict, index: int) -> None:
     if not entry.get("url"):
         return
 
-    # 同一个文件已经在下载就别再起一个线程
+    # 同一个文件已经在下载：不重复起线程，但要把「正在下」的事实画出来，
+    # 否则用户看到的是「下载」按钮，点了没反应，以为卡死
     if getattr(card, "_downloading", None) == entry["filename"]:
+        current = getattr(card, "_downloading_dialog", None) or dialog
+
+        if _alive(current) and current.isVisible() and 0 <= index < len(current.rows):
+            row = current.rows[index]
+
+            if card._download_percent:
+                row.set_progress(card._download_percent, card._download_detail)
+            else:
+                row.set_connecting()
+
         return
 
     card._downloading = entry["filename"]
@@ -539,6 +558,9 @@ def _download(card, dialog, entry: dict, index: int) -> None:
                 left = max(0, total - done) / speed
                 detail += " · 剩余 %s" % _format_seconds(left)
 
+        # 留着给「重开弹窗」复用，避免恢复时只剩一个百分比没有速度
+        card._download_detail = detail
+
         target = getattr(card, "_downloading_dialog", None) or dialog
 
         if _alive(target) and target.isVisible():
@@ -584,13 +606,20 @@ def _download(card, dialog, entry: dict, index: int) -> None:
 def _after_download(card, dialog, entry: dict, index: int, ok: bool, message: str) -> None:
     card._downloading = None
     card._download_percent = 0.0
+    card._download_detail = ""
+
+    # 下载期间用户可能关掉弹窗又重开过：回调里的 dialog 是当初发起下载的那个，
+    # 早已销毁。认「当前活着的弹窗」，否则新弹窗会永远停在「正在取消…」。
+    target = getattr(card, "_downloading_dialog", None)
+    live = target if (_alive(target) and target.isVisible()) else None
 
     if ok:
         # 下载完成后不自动切换：把它标为「已安装」并预选，等用户按「确定」
-        if _alive(dialog) and dialog.isVisible():
+        if live is not None:
             items, _entries = _picker_items(card)
+
             try:
-                dialog.set_items(items, selected=index)
+                live.set_items(items, selected=index)
             except RuntimeError:
                 pass
         else:
@@ -600,9 +629,9 @@ def _after_download(card, dialog, entry: dict, index: int, ok: bool, message: st
         return
 
     if message == "cancelled":
-        if _alive(dialog) and dialog.isVisible():
+        if live is not None:
             try:
-                dialog.rows[index].set_cancelled()
+                live.rows[index].set_cancelled()
             except (RuntimeError, IndexError):
                 pass
 
@@ -612,9 +641,9 @@ def _after_download(card, dialog, entry: dict, index: int, ok: bool, message: st
     print("[models] 下载失败:", message)
 
     # 弹窗还开着就把那一行恢复成「重试」，否则用户会卡在百分比上
-    if _alive(dialog) and dialog.isVisible():
+    if live is not None:
         try:
-            dialog.rows[index].set_failed()
+            live.rows[index].set_failed()
         except (RuntimeError, IndexError):
             pass
 

@@ -260,7 +260,7 @@ class _PickerRow(QWidget):
             if self._installed:
                 self.clicked.emit(self._index)
             else:
-                self._on_download_clicked()
+                self._on_button_clicked()
         super().mousePressEvent(event)
 
 class ModelPickerDialog(QDialog):
