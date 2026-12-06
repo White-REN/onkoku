@@ -298,9 +298,9 @@ def _probe_hardware(page) -> None:
 
 def fill_models(card) -> None:
     """把当前模型、总占用与切换入口接到界面上。"""
-    model_box = getattr(card, "model_box", None)
+    name_label = getattr(card, "model_name_label", None)
 
-    if model_box is None:
+    if name_label is None:
         return
 
     installed = models_setup.installed_models()
@@ -318,7 +318,8 @@ def fill_models(card) -> None:
         except OSError:
             size_text = ""
 
-    model_box.set_model(active or "未选择模型", size_text)
+    name_label.setText(active or "未选择模型")
+    card.model_size_label.setText(size_text)
 
     total = 0
 
@@ -365,7 +366,8 @@ def _picker_items(card=None) -> tuple[list[dict], list[dict]]:
         items.append(
             {
                 "label": entry["label"],
-                "note": "%s · %s" % (entry["tier"], entry["note"]),
+                # 体积已经单独显示，这里不再重复 tier 的门槛值，避免「3.6 GB · < 8GB」这种读法
+                "note": entry["note"],
                 "size": human_size(entry["size"]),
                 "badge": badge,
                 "badge_color": badge_color,
@@ -422,9 +424,7 @@ def _open_picker(card) -> None:
     dialog.download_requested.connect(on_download)
     dialog.open_folder_clicked.connect(models_setup.open_folder)
 
-    anchor = card.model_box
-    _open_picker._last = card
-    dialog.popup_near(anchor)
+    dialog.popup_near(card.switch_button)
 
 
 def _recommend_key(total_mib: int | None) -> str:

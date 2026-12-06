@@ -298,8 +298,24 @@ class _ModelCard(Card):
 
         model_row.addLayout(model_left, 1)
 
-        self.model_box = ModelBox(page_local)
-        model_row.addWidget(self.model_box, 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        # 静态信息不画成控件：右对齐两行文字，模型名在上、大小在下
+        value_column = QVBoxLayout()
+        value_column.setContentsMargins(0, 0, 0, 0)
+        value_column.setSpacing(4)
+
+        self.model_name_label = QLabel("未选择模型", page_local)
+        self.model_name_label.setFont(font_mono(9))
+        self.model_name_label.setStyleSheet(f"color: {TEXT}; background: transparent;")
+        self.model_name_label.setAlignment(Qt.AlignmentFlag.AlignRight)
+        value_column.addWidget(self.model_name_label)
+
+        self.model_size_label = QLabel("", page_local)
+        self.model_size_label.setFont(font_mono(8))
+        self.model_size_label.setStyleSheet(f"color: {TEXT_3}; background: transparent;")
+        self.model_size_label.setAlignment(Qt.AlignmentFlag.AlignRight)
+        value_column.addWidget(self.model_size_label)
+
+        model_row.addLayout(value_column)
 
         local_layout.addLayout(model_row)
         local_layout.addSpacing(12)
