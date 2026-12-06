@@ -424,7 +424,7 @@ def _open_picker(card) -> None:
     dialog.download_requested.connect(on_download)
     dialog.open_folder_clicked.connect(models_setup.open_folder)
 
-    dialog.popup_near(card.switch_button)
+    dialog.center_on(card)
 
 
 def _recommend_key(total_mib: int | None) -> str:

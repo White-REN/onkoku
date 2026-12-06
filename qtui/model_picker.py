@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 from PySide6.QtCore import QPoint, Qt, Signal
+from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (
     QDialog,
     QFrame,
@@ -272,20 +273,25 @@ class ModelPickerDialog(QDialog):
         if 0 <= index < len(self.rows):
             self.rows[index].set_progress(percent)
 
-    def popup_near(self, anchor: QWidget) -> None:
-        """贴着触发的控件下方弹出，放不下就往上翻。"""
+    def center_on(self, host: QWidget | None = None) -> None:
+        """居中显示在宿主窗口上。
+
+        原来是贴着按钮下方弹，但它本身是模态窗、不是菜单：挂在右下角要么挡住
+        按钮，要么碰到屏幕边缘往上翻，每次位置还不一样。
+        """
         self.adjustSize()
 
-        pos = anchor.mapToGlobal(QPoint(0, anchor.height() + 4))
-        screen = anchor.screen().availableGeometry() if anchor.screen() else None
+        target = host.window() if isinstance(host, QWidget) else None
 
-        if screen is not None:
-            if pos.y() + self.height() > screen.bottom():
-                pos = anchor.mapToGlobal(QPoint(0, -self.height() - 4))
+        if target is not None and target.isVisible():
+            rect = target.frameGeometry()
+        else:
+            rect = QGuiApplication.primaryScreen().availableGeometry()
 
-            pos.setX(max(screen.left() + 8, min(pos.x(), screen.right() - self.width() - 8)))
-
-        self.move(pos)
+        self.move(
+            rect.center().x() - self.width() // 2,
+            rect.center().y() - self.height() // 2,
+        )
         self.show()
 
     def _on_row_clicked(self, index: int) -> None:
