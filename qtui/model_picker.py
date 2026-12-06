@@ -64,6 +64,7 @@ class _PickerRow(QWidget):
 
     clicked = Signal(int)
     download_clicked = Signal(int)
+    cancel_clicked = Signal(int)
 
     def __init__(self, index: int, data: dict, parent: QWidget | None = None):
         super().__init__(parent)
@@ -143,27 +144,26 @@ class _PickerRow(QWidget):
         self.status_label.setVisible(self._using)
         row.addWidget(self.status_label)
 
-        self.button = Btn("下载", style="standard", height=24, padx=10, parent=self)
+        self._partial = int(data.get("partial") or 0)
+
+        self.button = Btn("继续" if self._partial else "下载",
+                          style="standard", height=24, padx=10, parent=self)
         self.button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.button.setVisible(not self._installed)
-        self.button.clicked.connect(self._on_download_clicked)
+        self.button.clicked.connect(self._on_button_clicked)
         row.addWidget(self.button)
 
         self._refresh_style()
 
     def set_progress(self, percent: float, detail: str = "") -> None:
         self._downloading = True
-        self.button.setVisible(False)
-        self.status_label.setVisible(True)
-        # 3.6GB 下前几分钟百分比还是 0，显示一位小数才看得出在动
-        self.status_label.setText(
-            "%.1f%%" % (percent * 100) if percent < 0.01 else "%d%%" % round(percent * 100)
-        )
-        self.status_label.setStyleSheet(f"color: {ACCENT}; background: transparent;")
+        self.button.setText("取消")
+        self.button.setVisible(True)
+        self.status_label.setVisible(False)
 
-        # 副标题临时让位给「3.2 MB/s · 剩余 2 分 10 秒」，下完由 set_items 重填
-        if detail:
-            self.note.setText(detail)
+        # 3.6GB 下前几分钟百分比还是 0，显示一位小数才看得出在动
+        pct = "%.1f%%" % (percent * 100) if percent < 0.01 else "%d%%" % round(percent * 100)
+        self.note.setText("%s · %s" % (pct, detail) if detail else pct)
 
     def set_selected(self, selected: bool) -> None:
         """只改视觉选中态，不动配置——应用与否由底部「确定」决定。"""
@@ -187,9 +187,26 @@ class _PickerRow(QWidget):
         self.button.setVisible(True)
         self.note.setText(self._base_note)
 
-    def _on_download_clicked(self) -> None:
-        if not self._downloading:
+    def _on_button_clicked(self) -> None:
+        if self._downloading:
+            self.cancel_clicked.emit(self._index)
+        else:
             self.download_clicked.emit(self._index)
+
+    def set_connecting(self) -> None:
+        """已受理、还没开始传数据。必须有反馈，否则按钮看着还像能点。"""
+        self._downloading = True
+        self.button.setText("取消")
+        self.button.setVisible(True)
+        self.status_label.setVisible(False)
+        self.note.setText("正在连接…")
+
+    def set_cancelled(self) -> None:
+        self._downloading = False
+        self.button.setText("继续" if self._partial else "下载")
+        self.button.setVisible(True)
+        self.status_label.setVisible(False)
+        self.note.setText(self._base_note)
 
     def _refresh_style(self) -> None:
         if self._using:
@@ -225,6 +242,7 @@ class ModelPickerDialog(QDialog):
 
     picked = Signal(int)
     download_requested = Signal(int)
+    cancel_requested = Signal(int)
     open_folder_clicked = Signal()
 
     def __init__(self, parent: QWidget | None = None):
@@ -328,6 +346,7 @@ class ModelPickerDialog(QDialog):
             row = _PickerRow(index, data, self._list_container)
             row.clicked.connect(self._on_row_clicked)
             row.download_clicked.connect(self.download_requested.emit)
+            row.cancel_clicked.connect(self.cancel_requested.emit)
             self._rows_layout.addWidget(row)
             self.rows.append(row)
 

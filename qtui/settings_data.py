@@ -373,6 +373,7 @@ def _picker_items(card=None) -> tuple[list[dict], list[dict]]:
                 "badge_color": badge_color,
                 "using": using,
                 "installed": is_installed,
+                "partial": _partial_bytes(filename),
             }
         )
 
@@ -396,6 +397,7 @@ def _picker_items(card=None) -> tuple[list[dict], list[dict]]:
                 "badge_color": ACCENT if using else TEXT_2,
                 "using": using,
                 "installed": True,
+                "partial": 0,
             }
         )
 
@@ -443,6 +445,7 @@ def _open_picker(card) -> None:
 
     dialog.picked.connect(on_picked)
     dialog.download_requested.connect(on_download)
+    dialog.cancel_requested.connect(lambda _index: _cancel_download(card))
     dialog.open_folder_clicked.connect(models_setup.open_folder)
 
     dialog.center_on(card)
@@ -486,6 +489,15 @@ def _download(card, dialog, entry: dict, index: int) -> None:
 
     card._downloading = entry["filename"]
     card._download_percent = 0.0
+    card._cancel_event = threading.Event()
+
+    # 立刻给反馈：线程起来到真正收到数据之间有几秒空档，
+    # 这段时间按钮如果还写着「下载」，用户就会反复点
+    target_row = None
+
+    if _alive(dialog) and dialog.isVisible() and 0 <= index < len(dialog.rows):
+        target_row = dialog.rows[index]
+        target_row.set_connecting()
 
     signals = _DownloadSignals(card)
     card._download_signals = signals
@@ -545,7 +557,14 @@ def _download(card, dialog, entry: dict, index: int) -> None:
 
     def work() -> None:
         try:
-            models_setup.download(entry, on_progress=on_report)
+            models_setup.download(
+                entry,
+                on_progress=on_report,
+                cancelled=lambda: card._cancel_event.is_set(),
+            )
+        except InterruptedError:
+            signals.done.emit(False, "cancelled")
+            return
         except Exception as error:
             signals.done.emit(False, str(error)[:80])
             return
@@ -574,6 +593,16 @@ def _after_download(card, dialog, entry: dict, index: int, ok: bool, message: st
 
         return
 
+    if message == "cancelled":
+        if _alive(dialog) and dialog.isVisible():
+            try:
+                dialog.rows[index].set_cancelled()
+            except (RuntimeError, IndexError):
+                pass
+
+        fill_models(card)
+        return
+
     print("[models] 下载失败:", message)
 
     # 弹窗还开着就把那一行恢复成「重试」，否则用户会卡在百分比上
@@ -597,3 +626,20 @@ def _format_seconds(seconds: float) -> str:
         return "%d 分 %d 秒" % (seconds // 60, seconds % 60)
 
     return "%d 秒" % seconds
+
+
+def _partial_bytes(filename: str) -> int:
+    """`.part` 已下多少字节，用来决定按钮显示「下载」还是「继续」。"""
+    try:
+        part = Path(models_setup.target_dir(), filename + ".part")
+
+        return part.stat().st_size if part.exists() else 0
+    except OSError:
+        return 0
+
+
+def _cancel_download(card) -> None:
+    event = getattr(card, "_cancel_event", None)
+
+    if event is not None:
+        event.set()
