@@ -476,29 +476,142 @@ def _recommend_key(total_mib: int | None) -> str:
     return "iq2"
 
 
-class _DownloadSignals(QObject):
-    """下载线程回主线程用的信号。"""
-
-    progress = Signal(float, str)   # (百分比, 细节：速度 · 预计剩余)
-    done = Signal(bool, str)
-
-
 def _alive(widget) -> bool:
     """包装对象是否还指向活着的 C++ 对象（弹窗用了 WA_DeleteOnClose）。"""
     try:
         import shiboken6
 
-        return shiboken6.isValid(widget)
+        return widget is not None and shiboken6.isValid(widget)
     except Exception:
         return widget is not None
+
+
+class _DownloadJob(QObject):
+    """一次下载的桥。
+
+    线程里只做网络和算术，所有碰界面的动作都通过信号排队回 GUI 线程执行。
+    之前的写法在线程里直接调 `row.set_progress()`，属于跨线程操作 QWidget——
+    Qt 不报错，直接崩，表现就是"下载一会儿就闪退"。
+    """
+
+    _progress = Signal(float, str)
+    _finished = Signal(bool, str)
+
+    def __init__(self, card, dialog, entry: dict, index: int):
+        super().__init__(card)
+        self.card = card
+        self.dialog = dialog
+        self.entry = entry
+        self.index = index
+
+        self._started = time.monotonic()
+        self._last_at = self._started
+        self._last_done = 0.0
+        self._speed = 0.0
+        self._last_emit = 0.0
+        self._last_percent = 0.0
+
+        # 信号两边都活在 GUI 线程，线程里 emit 时自动排队
+        self._progress.connect(self._apply_progress)
+        self._finished.connect(self._apply_finished)
+
+    # ---- 以下两个在下载线程里执行，只允许 emit ----
+
+    def report(self, done: int, total: int) -> None:
+        now = time.monotonic()
+        elapsed = now - self._last_at
+        moved = done - self._last_done
+
+        if elapsed >= 0.4:
+            instant = moved / elapsed if elapsed > 0 else 0.0
+            self._speed = (
+                instant if not self._speed else self._speed * 0.7 + instant * 0.3
+            )
+            self._last_at = now
+            self._last_done = float(done)
+
+        percent = done / total if total else 0.0
+        detail = ""
+
+        if self._speed > 1024:
+            detail = "%s/s" % human_size(self._speed)
+
+            if total:
+                left = max(0, total - done) / self._speed
+                detail += " · 剩余 %s" % _format_seconds(left)
+
+        # 每 256KB 回调一次，3.6GB 就是一万多次；界面别跟着重绘这么勤
+        now2 = time.monotonic()
+
+        if now2 - self._last_emit < 0.3 and abs(percent - self._last_percent) < 0.002:
+            return
+
+        self._last_emit = now2
+        self._last_percent = percent
+        self._progress.emit(percent, detail)
+
+    def finish(self, ok: bool, message: str = "") -> None:
+        self._finished.emit(ok, message)
+
+    # ---- 以下在 GUI 线程执行 ----
+
+    def _apply_progress(self, percent: float, detail: str) -> None:
+        card = self.card
+        card._download_percent = percent
+        card._download_speed = self._speed
+        card._download_detail = detail
+
+        target = getattr(card, "_downloading_dialog", None) or self.dialog
+
+        if not (_alive(target) and target.isVisible()):
+            return
+
+        if not (0 <= self.index < len(target.rows)):
+            return
+
+        target.rows[self.index].set_progress(percent, detail)
+
+    def _apply_finished(self, ok: bool, message: str) -> None:
+        card = self.card
+        card._downloading = None
+        card._download_percent = 0.0
+        card._download_detail = ""
+
+        # 下载期间用户可能关掉弹窗又重开：认「当前活着的弹窗」，
+        # 否则新弹窗会一直停在「正在取消…」
+        target = getattr(card, "_downloading_dialog", None)
+        live = target if (_alive(target) and target.isVisible()) else None
+
+        if ok:
+            if live is not None:
+                items, _entries = _picker_items(card)
+                live.set_items(items, selected=self.index)
+            else:
+                config.update("translation", model=self.entry["filename"])
+                fill_models(card)
+
+            return
+
+        if message == "cancelled":
+            if live is not None and 0 <= self.index < len(live.rows):
+                live.rows[self.index].set_cancelled()
+
+            fill_models(card)
+            return
+
+        print("[models] 下载失败:", message)
+
+        if live is not None and 0 <= self.index < len(live.rows):
+            live.rows[self.index].set_failed()
+
+        fill_models(card)
 
 
 def _download(card, dialog, entry: dict, index: int) -> None:
     if not entry.get("url"):
         return
 
-    # 同一个文件已经在下载：不重复起线程，但要把「正在下」的事实画出来，
-    # 否则用户看到的是「下载」按钮，点了没反应，以为卡死
+    # 同一个文件已经在下载：不重复起线程，但要把「正在下」的事实画出来
     if getattr(card, "_downloading", None) == entry["filename"]:
         current = getattr(card, "_downloading_dialog", None) or dialog
 
@@ -516,138 +629,29 @@ def _download(card, dialog, entry: dict, index: int) -> None:
     card._download_percent = 0.0
     card._cancel_event = threading.Event()
 
-    # 立刻给反馈：线程起来到真正收到数据之间有几秒空档，
-    # 这段时间按钮如果还写着「下载」，用户就会反复点
-    target_row = None
-
     if _alive(dialog) and dialog.isVisible() and 0 <= index < len(dialog.rows):
-        target_row = dialog.rows[index]
-        target_row.set_connecting()
+        dialog.rows[index].set_connecting()
 
-    signals = _DownloadSignals(card)
-    card._download_signals = signals
-
-    stats = {"t": time.monotonic(), "done": 0.0, "speed": 0.0}
-
-    def on_report(done: int, total: int) -> None:
-        """download() 的原生回调：只给已下字节和总字节，速度和剩余在这里算。"""
-        now = time.monotonic()
-        elapsed = now - stats["t"]
-        moved = done - stats["done"]
-
-        # 0.4 秒内不重算，避免每 256KB 都抖一下
-        if elapsed >= 0.4:
-            instant = moved / elapsed if elapsed > 0 else 0.0
-            # 指数平滑：起步别跳到离谱的数，网络抖动时也别乱跳
-            stats["speed"] = instant if not stats["speed"] else stats["speed"] * 0.7 + instant * 0.3
-            stats["t"] = now
-            stats["done"] = float(done)
-
-        percent = done / total if total else 0.0
-        speed = stats["speed"]
-
-        card._download_percent = percent
-        card._download_speed = speed
-
-        detail = ""
-
-        if speed > 1024:
-            detail = "%s/s" % human_size(speed)
-
-            if total and speed:
-                left = max(0, total - done) / speed
-                detail += " · 剩余 %s" % _format_seconds(left)
-
-        # 留着给「重开弹窗」复用，避免恢复时只剩一个百分比没有速度
-        card._download_detail = detail
-
-        target = getattr(card, "_downloading_dialog", None) or dialog
-
-        if _alive(target) and target.isVisible():
-            try:
-                target.set_progress(index, percent, detail)
-            except RuntimeError:
-                pass
-
-    def push(percent: float, detail: str) -> None:
-        card._download_percent = percent
-
-        target = getattr(card, "_downloading_dialog", None) or dialog
-
-        if _alive(target) and target.isVisible():
-            try:
-                target.set_progress(index, percent, detail)
-            except RuntimeError:
-                pass
-
-    signals.progress.connect(push)
-    signals.done.connect(lambda ok, message: _after_download(card, dialog, entry, index, ok, message))
+    job = _DownloadJob(card, dialog, entry, index)
+    card._download_job = job
 
     def work() -> None:
         try:
             models_setup.download(
                 entry,
-                on_progress=on_report,
+                on_progress=job.report,
                 cancelled=lambda: card._cancel_event.is_set(),
             )
         except InterruptedError:
-            signals.done.emit(False, "cancelled")
+            job.finish(False, "cancelled")
             return
         except Exception as error:
-            signals.done.emit(False, str(error)[:80])
+            job.finish(False, str(error)[:80])
             return
 
-        # 配置不在这里写：弹窗还开着就只预选，等用户按「确定」才落盘
-        signals.done.emit(True, "")
+        job.finish(True)
 
     threading.Thread(target=work, daemon=True).start()
-
-
-def _after_download(card, dialog, entry: dict, index: int, ok: bool, message: str) -> None:
-    card._downloading = None
-    card._download_percent = 0.0
-    card._download_detail = ""
-
-    # 下载期间用户可能关掉弹窗又重开过：回调里的 dialog 是当初发起下载的那个，
-    # 早已销毁。认「当前活着的弹窗」，否则新弹窗会永远停在「正在取消…」。
-    target = getattr(card, "_downloading_dialog", None)
-    live = target if (_alive(target) and target.isVisible()) else None
-
-    if ok:
-        # 下载完成后不自动切换：把它标为「已安装」并预选，等用户按「确定」
-        if live is not None:
-            items, _entries = _picker_items(card)
-
-            try:
-                live.set_items(items, selected=index)
-            except RuntimeError:
-                pass
-        else:
-            config.update("translation", model=entry["filename"])
-            fill_models(card)
-
-        return
-
-    if message == "cancelled":
-        if live is not None:
-            try:
-                live.rows[index].set_cancelled()
-            except (RuntimeError, IndexError):
-                pass
-
-        fill_models(card)
-        return
-
-    print("[models] 下载失败:", message)
-
-    # 弹窗还开着就把那一行恢复成「重试」，否则用户会卡在百分比上
-    if live is not None:
-        try:
-            live.rows[index].set_failed()
-        except (RuntimeError, IndexError):
-            pass
-
-    fill_models(card)
 
 
 def _format_seconds(seconds: float) -> str:
