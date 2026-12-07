@@ -415,7 +415,14 @@ def _open_picker(card) -> None:
 
     existing = getattr(card, "_picker", None)
 
-    if existing is not None and _alive(existing) and existing.isVisible():
+    # 注意 is_closing：退场动画那 140ms 里 isVisible() 还是 True，
+    # 但对象马上销毁，这时候只 raise 不新建，用户会点了没反应
+    if (
+        existing is not None
+        and _alive(existing)
+        and existing.isVisible()
+        and not existing.is_closing
+    ):
         existing.raise_()
         existing.activateWindow()
         return
@@ -452,7 +459,9 @@ def _open_picker(card) -> None:
         if 0 <= index < len(dialog.rows):
             row = dialog.rows[index]
 
-            if card._download_percent:
+            if getattr(card, "_download_cancelling", False):
+                row.set_cancelling()
+            elif card._download_percent:
                 row.set_progress(card._download_percent, card._download_detail)
             else:
                 row.set_connecting()
@@ -574,6 +583,7 @@ class _DownloadJob(QObject):
     def _apply_finished(self, ok: bool, message: str) -> None:
         card = self.card
         card._downloading = None
+        card._download_cancelling = False
         card._download_percent = 0.0
         card._download_detail = ""
 
@@ -593,8 +603,10 @@ class _DownloadJob(QObject):
             return
 
         if message == "cancelled":
+            partial = _partial_bytes(self.entry["filename"])
+
             if live is not None and 0 <= self.index < len(live.rows):
-                live.rows[self.index].set_cancelled()
+                live.rows[self.index].set_cancelled(partial)
 
             fill_models(card)
             return
@@ -618,7 +630,9 @@ def _download(card, dialog, entry: dict, index: int) -> None:
         if _alive(current) and current.isVisible() and 0 <= index < len(current.rows):
             row = current.rows[index]
 
-            if card._download_percent:
+            if getattr(card, "_download_cancelling", False):
+                row.set_cancelling()
+            elif card._download_percent:
                 row.set_progress(card._download_percent, card._download_detail)
             else:
                 row.set_connecting()
@@ -680,8 +694,12 @@ def _partial_bytes(filename: str) -> int:
 def _cancel_download(card) -> None:
     event = getattr(card, "_cancel_event", None)
 
-    if event is not None:
-        event.set()
+    if event is None:
+        return
+
+    # 记在卡片上：网络真正断开可能还要几百毫秒，这期间用户可能关窗重开
+    card._download_cancelling = True
+    event.set()
 
 
 def _fade_model_value(card) -> None:

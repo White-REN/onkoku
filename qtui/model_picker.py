@@ -224,7 +224,20 @@ class _PickerRow(QWidget):
         self.status_label.setVisible(False)
         self.note.setText("正在连接…")
 
-    def set_cancelled(self) -> None:
+    def set_cancelling(self) -> None:
+        """取消已经点了、但网络还没真正断开。重开弹窗时要能恢复这个状态。"""
+        self._downloading = True
+        self._cancelling = True
+        self.button.setText("正在取消…")
+        self.button.set_state("disabled")
+        self.button.setVisible(True)
+        self.status_label.setVisible(False)
+
+    def set_cancelled(self, partial: int | None = None) -> None:
+        if partial is not None:
+            # 刚下过一段的文件，磁盘上已经有 .part，按钮要说「继续」而不是「下载」
+            self._partial = partial
+
         self._downloading = False
         self._cancelling = False
         self.button.setText("继续" if self._partial else "下载")
@@ -546,6 +559,11 @@ class ModelPickerDialog(QDialog):
     def mouseReleaseEvent(self, event) -> None:
         self._drag_origin = None
         super().mouseReleaseEvent(event)
+
+    @property
+    def is_closing(self) -> bool:
+        """正在播退场动画：此时 isVisible() 仍是 True，但马上就要销毁。"""
+        return bool(getattr(self, "_closing", False))
 
     def _on_row_clicked(self, index: int) -> None:
         if index == self._pending:
