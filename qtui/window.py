@@ -315,6 +315,12 @@ class MainWindow(QMainWindow):
         controller.status.connect(on_status)
 
         def on_finished(ok: bool, reason: str) -> None:
+            # 取消不是失败：进度要清、页面要回到可选状态，
+            # 否则横幅停在半截进度、02/03 的按钮一直是灰的
+            if reason == "已取消":
+                self._reset_oneshot_pages()
+                return
+
             japanese = getattr(home, "status_japanese", None)
             translate = getattr(home, "status_translate", None)
 
@@ -438,6 +444,35 @@ class MainWindow(QMainWindow):
                 translate.set_stage(1, "done")
                 translate.set_stage(2, "running")
                 self._oneshot_phase = "mux"
+
+    def _reset_oneshot_pages(self) -> None:
+        """取消之后把界面恢复到"没跑过"的状态。"""
+        home = self.pages.get("home")
+
+        if home is not None:
+            home.progress.set(0.0)
+            home.progress_text.setText("0%")
+            home.progress_status.setText("已取消")
+
+            for name in ("status_japanese", "status_translate"):
+                card = getattr(home, name, None)
+
+                if card is not None:
+                    card.set_status("ready", "等待开始", 0.0)
+
+        for key in ("japanese", "translate"):
+            page = self.pages.get(key)
+
+            if page is None:
+                continue
+
+            # 清掉"由工作台驱动"的来源，回到本页可自己选文件的状态，
+            # 否则用户会看到文件名还在、按钮却是灰的
+            page.set_file("")
+            page.reset_stages()
+            page.set_progress(0.0, "已取消")
+            page.set_state("idle")
+            page.log_panel.append(">>> 一键出片已取消")
 
     def _finish_oneshot_pages(self, ok: bool, reason: str) -> None:
         japanese = self.pages.get("japanese")

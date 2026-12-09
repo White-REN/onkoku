@@ -1638,3 +1638,22 @@ Gemini 复核补充的三处兜底，已全部加上：
 - 首次构建被批量删除保护拦下：`dist/Onkoku` 有 1117 个文件，build.py 的清理步骤触发阈值
 - 按老办法先把 `dist/Onkoku` 移到 `%TEMP%/onkoku_build_bak` 再构建（不再往项目同级堆备份）
 - 构建 5 分 31 秒，安装退出码 0，exe 时间 15:14，已启动（PID 8200）
+
+## 2026-12-09 取消出片后进度与按钮不复位
+
+现象：点「取消出片」后，横幅进度停在半截，02/03 的主按钮一直是灰的。
+
+原因：`JobController._finish(cancelled=True)` 只发 `status("cancelled")` 和
+`finished(False, "已取消")`，**不发 done/error**。而 `on_finished` 只判断 ok，
+把取消当成失败走 `_finish_oneshot_pages(False, ...)`——页面被标成 error，
+进度没人清零；`_has_file` 又是 False（外部驱动），主按钮自然一直禁用。
+
+改法：`on_finished` 先判 `reason == "已取消"`，走新增的 `_reset_oneshot_pages()`：
+- 横幅：进度归 0、文案「已取消」、两张状态卡回 ready
+- 02/03：清掉外部来源（回到「未选择视频文件」）、阶段行重置、
+  进度 0 + 「已取消」、state 回 idle、日志记一行
+这样浏览按钮恢复可用，用户可以重新选文件开始，不会看着像锁死。
+
+实测（真实控制器取消）：
+出片中 → 横幅「取消出片」；点取消 → 横幅回「选择视频并开始」、
+进度 0%、文案「已取消」、02 来源清空、浏览可用、控制器 busy=False。
