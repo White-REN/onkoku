@@ -472,6 +472,31 @@ def build_glossary_card(parent: QWidget | None = None) -> Card:
 class SettingsPage(QWidget):
     """设置页：硬件信息、翻译引擎与模型管理、专有名词词表。"""
 
+    def set_locked(self, locked: bool) -> None:
+        """有任务在跑时，锁住会改变运行环境的设置。
+
+        跑到一半切模型或切本地/API，会让正在进行的识别/翻译用上另一个后端，
+        结果对不上，还会和下载/加载抢显存。
+        """
+        card = getattr(self, "model", None)
+
+        if card is None:
+            return
+
+        state = "disabled" if locked else "normal"
+
+        for name in ("switch_button", "open_dir_btn"):
+            button = getattr(card, name, None)
+
+            if button is not None:
+                button.set_state(state)
+
+        segmented = getattr(card, "segmented", None)
+
+        if segmented is not None:
+            segmented.setEnabled(not locked)
+            segmented.setToolTip("任务运行中，结束后可切换" if locked else "")
+
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)

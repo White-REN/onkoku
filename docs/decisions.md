@@ -1584,3 +1584,29 @@ Gemini 复核补充的三处兜底，已全部加上：
 
 - 构建 5 分 28 秒，Onkoku-2.7.0-Setup.exe
 - 安装退出码 0，exe 时间 11:41，已启动（PID 20760）
+
+## 2026-12-09 按钮状态与设置页锁定
+
+用户反馈：开始之后按钮没变化；设置页的「切换模型」在任务运行时还能按。
+
+三个根因：
+
+1. **选完文件按钮反而不可用**：`set_file` 里写的是
+   `if self.primary_button.isEnabled() or not self._has_file:` 才更新状态。
+   选完文件时按钮本来就是禁用的、`_has_file` 又是 True，条件不成立 → 永远不启用。
+   改成直接按 `_has_file` 决定（运行中另用 `_running` 挡住）。
+
+2. **运行中不显示「取消」**：`PipelinePage.set_state("running")` 用
+   `primary_button.set_state("busy")`，而 `Btn.setText` 在 busy 态只记 `_base_text`
+   不改显示，于是按钮永远是「开始生成字幕」，而且还是禁用的——既看不出在跑，也取消不了。
+   改成 `set_state("normal")` + `_on_status` 里 `setText("取消")`。
+
+3. **设置页不锁**：`set_locked` 第一次被插进了 `_ModelCard` 而不是 `SettingsPage`，
+   窗口那边 `hasattr(page, "set_locked")` 判否，锁从来没生效。
+   移到 `SettingsPage` 后，`_set_job_state` 里按聚合的 busy 状态调用：
+   切模型按钮、打开目录、本地/API 分段器一起锁住。
+
+实测：
+- 初始 禁用 → 选完文件 可用 → 运行中「取消」可点、浏览禁用、设置页锁定
+- 点取消 → 恢复「开始生成字幕」
+- 一键出片运行中设置页同样锁定

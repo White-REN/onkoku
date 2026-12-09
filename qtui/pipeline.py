@@ -239,6 +239,7 @@ class PipelinePage(QWidget):
             shortcut.activated.connect(self._on_shortcut_start)
 
         self._has_file = False
+        self._running = False
         self.set_state("idle")
 
     def _on_shortcut_start(self) -> None:
@@ -255,7 +256,12 @@ class PipelinePage(QWidget):
             self._has_file = False
             self.source_name.setText("未选择视频文件")
             self.source_name.setStyleSheet(f"color: {TEXT_2}; background: transparent;")
-        if self.primary_button.isEnabled() or not self._has_file:
+        # 原来写成「按钮已启用 或 没有文件」才更新，选完文件时按钮恰恰是禁用的，
+        # 条件不成立，于是永远是灰的。直接按 _has_file 决定即可，
+        # 但正在跑的时候不能被选文件重新点亮。
+        if getattr(self, "_running", False):
+            self.primary_button.set_state("disabled")
+        else:
             self.primary_button.set_state("normal" if self._has_file else "disabled")
 
     def set_external_file(self, name: str) -> None:
@@ -292,10 +298,14 @@ class PipelinePage(QWidget):
             row.set_state("pending")
 
     def set_state(self, state: str) -> None:
+        self._running = state == "running"
+
         if state == "running":
             self.browse_button.set_state("disabled")
-            self.primary_button.set_state("busy")
             self.open_button.set_state("disabled")
+            # 不能用 busy：Btn 在 busy 态会忽略 setText，主按钮就永远显示
+            # 「开始生成字幕」，而且被禁用，点不了也就取消不了
+            self.primary_button.set_state("normal")
         elif state in ("done", "error"):
             self.browse_button.set_state("normal")
             self.primary_button.set_state("normal" if self._has_file else "disabled")

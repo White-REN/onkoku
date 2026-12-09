@@ -499,12 +499,20 @@ class MainWindow(QMainWindow):
 
         jobs[key] = state
 
-        if any(value == "running" for value in jobs.values()):
+        busy = any(value == "running" for value in jobs.values())
+
+        if busy:
             self.status_dot.set("running")
         elif any(value == "error" for value in jobs.values()):
             self.status_dot.set("error")
         else:
             self.status_dot.set("ready")
+
+        # 任务在跑时锁住设置页里会改变运行环境的东西（切模型、切本地/API）
+        settings_page = self.pages.get("settings")
+
+        if settings_page is not None and hasattr(settings_page, "set_locked"):
+            settings_page.set_locked(busy)
 
     def closeEvent(self, event) -> None:
         """关窗前把还在跑的任务连同子进程一起收掉。
