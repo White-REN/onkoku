@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from pathlib import Path
+import sys
 
 import paths
 from PySide6.QtWidgets import QFileDialog
@@ -185,14 +186,58 @@ class _JobPage(PipelinePage):
         if path:
             self.set_video(path)
 
+    def set_output_dir(self, folder) -> None:
+        """记住产物会落在哪个目录。
+
+        产物是写在源文件旁边的（main.py 用 input_video.parent），
+        所以「打开输出目录」应该打开源视频/字幕所在目录，
+        而不是应用数据目录——那里只有配置和临时文件。
+        """
+        if folder:
+            self._last_output_dir = folder
+
+    def _output_target(self):
+        from pathlib import Path
+
+        # 1) 本页当前选中的文件所在目录（产物就落在这里）
+        for attr in ("video_path", "mkv_path"):
+            value = getattr(self, attr, None)
+
+            if value:
+                folder = Path(value).parent
+
+                if folder.exists():
+                    return folder
+
+        # 2) 上一次任务用过的目录（一键出片也写这里）
+        last = getattr(self, "_last_output_dir", None)
+
+        if last:
+            folder = Path(last)
+
+            if folder.exists():
+                return folder
+
+        # 3) 兜底：用户视频目录，没有再退到家目录
+        for candidate in (Path.home() / "Videos", Path.home()):
+            if candidate.exists():
+                return candidate
+
+        return Path.home()
+
     def _on_open_folder(self) -> None:
         import os
         import subprocess
 
-        target = paths.OUTPUT_DIR if hasattr(paths, "OUTPUT_DIR") else paths.APP_DATA
+        target = self._output_target()
 
         try:
-            os.startfile(str(target))
+            if sys.platform.startswith("win"):
+                os.startfile(str(target))
+            elif sys.platform == "darwin":
+                subprocess.Popen(["open", str(target)])
+            else:
+                subprocess.Popen(["xdg-open", str(target)])
         except Exception:
             subprocess.Popen(["explorer", str(target)])
 
@@ -226,6 +271,7 @@ class JapanesePage(_JobPage):
 
     def set_video(self, path: str) -> None:
         self.video_path = path
+        self.set_output_dir(Path(path).parent)
         target = Path(path)
         self.set_file(target.name)
         self.log_panel.append("已选择：%s（%s）" % (target.name, _human_size(target)))
@@ -259,6 +305,7 @@ class TranslatePage(_JobPage):
 
     def set_video(self, path: str) -> None:
         self.mkv_path = path
+        self.set_output_dir(Path(path).parent)
         target = Path(path)
         self.set_file(target.name)
         self.log_panel.append("已选择：%s（%s）" % (target.name, _human_size(target)))

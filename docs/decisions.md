@@ -1662,3 +1662,22 @@ Gemini 复核补充的三处兜底，已全部加上：
 
 - 构建 5 分 20 秒，Onkoku-2.7.0-Setup.exe
 - 安装退出码 0，exe 时间 15:29，已启动（PID 2056）
+
+## 2026-12-09 「打开输出目录」指向错误
+
+产物是写在**源文件旁边**的（main.py：`input_video.parent / f"{stem}.ja.zh.mkv"`），
+但按钮打开的是 `paths.APP_DATA`（%LOCALAPPDATA%\Onkoku，只有配置和临时文件）。
+
+`PipelinePage._output_target()` 按优先级取目录：
+1. 本页选中文件所在目录（`video_path` / `mkv_path` 的 parent，且存在）
+2. `_last_output_dir`（选文件时写入；一键出片时由 window 写入）
+3. 兜底 `~/Videos` → `~`
+
+Gemini 审核补了一条真问题：如果先在 02 页单独选过 A 目录的视频，之后从工作台跑
+一键出片 B 目录的文件，`video_path` 仍是旧值，点「打开输出目录」会打开 A。
+改法：`set_external_file()` 里把 `video_path` / `mkv_path` 清空——外部驱动后本来
+也不能直接点本页按钮跑旧文件，清掉正好让界面与内部状态一致。
+
+顺带把 `os.startfile` 的平台兜底写成 win / darwin / 其他三分支。
+
+实测：单独选 A 后打开 A；一键出片 B 后打开 B，`video_path` 已清空。

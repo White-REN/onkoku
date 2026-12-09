@@ -288,6 +288,12 @@ class PipelinePage(QWidget):
         self._external = True
         self.primary_button.set_state("disabled")
 
+        # 清掉本页上一次单独选的文件：否则「打开输出目录」会按旧的 video_path
+        # 打开上一个视频的目录，和界面上显示的文件名对不上
+        for attr in ("video_path", "mkv_path"):
+            if hasattr(self, attr):
+                setattr(self, attr, None)
+
     def set_progress(self, value: float, text: str = "") -> None:
         """外部（工作台的一键出片）驱动这一页的进度条。"""
         value = max(0.0, min(100.0, float(value)))

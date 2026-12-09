@@ -392,6 +392,7 @@ class MainWindow(QMainWindow):
                 continue
 
             page.set_external_file(name)
+            page.set_output_dir(Path(path).parent)
             page.reset_stages()
             page.set_progress(0.0, "等待中")
             page.set_state("running")
