@@ -336,6 +336,17 @@ class MainWindow(QMainWindow):
                 controller.cancel()
                 return
 
+            # 02 / 03 页可能正在跑各自的任务，同时跑会互相覆盖同一批控件的进度
+            for key in ("japanese", "translate"):
+                page = self.pages.get(key)
+
+                if page is not None and getattr(page, "controller", None) is not None:
+                    if page.controller.busy:
+                        home.progress_status.setText(
+                            "「%s」正在运行，先等它结束或取消" % page.title_text
+                        )
+                        return
+
             path, _ = QFileDialog.getOpenFileName(
                 home, "选择视频", "",
                 "视频文件 (*.mp4 *.mkv *.avi *.mov *.webm *.flv);;所有文件 (*.*)",
@@ -370,12 +381,16 @@ class MainWindow(QMainWindow):
             if page is None:
                 continue
 
-            page.set_file(name)
+            page.set_external_file(name)
             page.reset_stages()
             page.set_progress(0.0, "等待中")
             page.set_state("running")
 
+            # 让用户在 02/03 页也能看到一键出片的日志，失败时能就地排查
+            page.log_panel.append(">>> 由工作台的一键出片启动：%s" % name)
+
         self._oneshot_source = name
+        self._oneshot_phase = "recognize"
 
     def _sync_oneshot_pages(self, value: float, text: str) -> None:
         """总进度换算成各页自己的阶段进度。
@@ -391,11 +406,13 @@ class MainWindow(QMainWindow):
             japanese.set_progress(percent, text if value < 56 else "日语字幕完成")
 
             if value < 50:
-                japanese.set_stage(0, "running", "语音识别")
+                japanese.set_stage(0, "running")
                 japanese.set_stage(1, "pending")
+                self._oneshot_phase = "recognize"
             elif value < 56:
                 japanese.set_stage(0, "done")
-                japanese.set_stage(1, "running", "断句")
+                japanese.set_stage(1, "running")
+                self._oneshot_phase = "sentence"
             else:
                 japanese.set_stage(0, "done")
                 japanese.set_stage(1, "done")
@@ -410,26 +427,50 @@ class MainWindow(QMainWindow):
             elif value < 88:
                 translate.set_progress((value - 56.0) / 32.0 * 100.0, text)
                 translate.set_stage(0, "pending", "跳过")
-                translate.set_stage(1, "running", "翻译")
+                translate.set_stage(1, "running")
+                self._oneshot_phase = "translate"
             else:
                 translate.set_progress(min(99.0, 90.0 + (value - 88.0) * 0.9), text)
                 translate.set_stage(1, "done")
-                translate.set_stage(2, "running", "封装")
+                translate.set_stage(2, "running")
+                self._oneshot_phase = "mux"
 
     def _finish_oneshot_pages(self, ok: bool, reason: str) -> None:
         japanese = self.pages.get("japanese")
         translate = self.pages.get("translate")
+        phase = getattr(self, "_oneshot_phase", "recognize")
+
+        # 失败时只有"真正跑到的那一页"该变红：识别阶段失败时翻译还没开始，
+        # 把两页一起标红会误导用户去翻翻译页
+        if not ok:
+            failed_page = japanese if phase in ("recognize", "sentence") else translate
+            other_page = translate if failed_page is japanese else japanese
+
+            if failed_page is not None:
+                failed_page.set_state("error")
+                failed_page.progress_text.setText(reason or "失败")
+                failed_page.log_panel.append("!!! 一键出片失败：%s" % (reason or "未知原因"))
+
+                # 正在跑的那个阶段行标红，别停在绿色「进行中」
+                rows = getattr(failed_page, "stage_rows", [])
+
+                for index, row in enumerate(rows):
+                    if row._status.text() in ("进行中", "running"):
+                        failed_page.set_stage(index, "error")
+                        break
+
+            if other_page is not None:
+                other_page.set_state("done")
+                other_page.progress_text.setText("未执行（前一段失败）")
+
+            return
 
         for page in (japanese, translate):
             if page is None:
                 continue
 
-            page.set_state("done" if ok else "error")
-
-            if ok:
-                page.set_progress(100.0, "完成")
-            else:
-                page.progress_text.setText(reason or "失败")
+            page.set_state("done")
+            page.set_progress(100.0, "完成")
 
         if ok and japanese is not None:
             japanese.set_stage(0, "done")

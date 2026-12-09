@@ -151,7 +151,23 @@ class _JobPage(PipelinePage):
             if reason:
                 self.log_panel.append("!!! " + reason)
 
+    def _oneshot_busy(self) -> bool:
+        """工作台的一键出片是否正在跑。
+
+        三个任务各有独立 controller，但都会往同一批页面上写状态；
+        同时跑会互相覆盖进度条，所以启动前要互相避让。
+        """
+        host = self.window()
+        home = getattr(host, "pages", {}).get("home") if hasattr(host, "pages") else None
+        oneshot = getattr(home, "oneshot", None)
+
+        return bool(oneshot is not None and oneshot.busy)
+
     def _on_primary(self) -> None:
+        if not self.controller.busy and self._oneshot_busy():
+            self.log_panel.append("!!! 工作台的一键出片正在运行，等它结束或取消后再开始")
+            return
+
         if self.controller.busy:
             # 子进程真正退出要几百毫秒，这期间按钮还写着「取消」就会一直被点，
             # 每次点都再补一刀 kill_tree。先把它置灰并改文案。

@@ -258,6 +258,20 @@ class PipelinePage(QWidget):
         if self.primary_button.isEnabled() or not self._has_file:
             self.primary_button.set_state("normal" if self._has_file else "disabled")
 
+    def set_external_file(self, name: str) -> None:
+        """来源由别的页面（工作台的一键出片）驱动。
+
+        只展示文件名，但不把本页当成"已选好文件"——否则「开始」按钮会亮起，
+        点下去却因为 video_path / mkv_path 为空而报错。
+        """
+        clean = (name or "").strip()
+
+        self._has_file = False
+        self.source_name.setText(clean or "未选择视频文件")
+        self.source_name.setStyleSheet(f"color: {TEXT}; background: transparent;")
+        self.source_name.setToolTip("由工作台的一键出片驱动")
+        self.primary_button.set_state("disabled")
+
     def set_progress(self, value: float, text: str = "") -> None:
         """外部（工作台的一键出片）驱动这一页的进度条。"""
         value = max(0.0, min(100.0, float(value)))
