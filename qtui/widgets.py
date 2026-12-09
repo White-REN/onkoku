@@ -800,6 +800,10 @@ class LogPanel(QWidget):
         self._view.setFrameShape(QFrame.Shape.NoFrame)
         self._view.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self._view.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+
+        # 两小时的片子，whisper 会刷几千行。不设上限的话 QPlainTextEdit
+        # 的文档会一直长，长任务跑久了明显变卡，内存也下不来。
+        self._view.setMaximumBlockCount(3000)
         self._view.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self._view.setStyleSheet(f"""
             QPlainTextEdit {{

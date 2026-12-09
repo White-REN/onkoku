@@ -1686,3 +1686,25 @@ Gemini 审核补了一条真问题：如果先在 02 页单独选过 A 目录的
 
 - 构建 5 分 10 秒，Onkoku-2.7.0-Setup.exe
 - 安装退出码 0，exe 时间 15:45，已启动（PID 20600）
+
+## 2026-12-09 两项优化：单实例 + 日志上限
+
+### 单实例
+
+应用有两个全局资源：共用临时目录、llama-server 固定端口（默认 8080）。
+同时开两个窗口，第二个实例会写进第一个的临时目录、抢不到端口，报错还很难懂。
+
+先用 QLocalServer 做「第二实例唤起已有窗口」，**Windows 上走不通**：
+客户端 `connectToServer()` 返回成功，但服务端 `hasPendingConnections()` 始终为假、
+`flush()` 也返回 False——命名管道没被 accept 之前写不进去。
+换成 `QLockFile`（`%LOCALAPPDATA%\Onkoku\onkoku.lock`）：
+- `setStaleLockTime(0)` 关掉 30 秒自动过期（长任务会被误判成僵尸锁）
+- 抢不到时先 `removeStaleLockFile()` 清僵尸锁再重试
+- 仍失败则弹一句「Onkoku 已在运行」并退出
+
+实测（跨进程）：第一个 True → 第二个 False → 第一个释放后 True。
+
+### 日志上限
+
+`QPlainTextEdit` 没设上限，两小时的片子 whisper 会刷几千行，文档一直长、
+长任务越跑越卡。加 `setMaximumBlockCount(3000)`。
