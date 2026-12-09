@@ -1534,3 +1534,26 @@ Gemini 复核补充的三处兜底，已全部加上：
 
 - 构建 5 分 30 秒，Onkoku-2.7.0-Setup.exe
 - 安装退出码 0，exe 时间 13:13，已启动（PID 16472）
+
+## 2026-12-09 一键出片时 02/03 页面不同步
+
+现象：在工作台（01）点一键出片，02 日语字幕、03 字幕翻译两页的进度条不动，
+来源文件还写着「未选择视频文件」。
+
+原因：一键出片由 `home.oneshot` 驱动，回调只更新了横幅和首页的两张状态卡，
+`pages["japanese"]` / `pages["translate"]` 这两个页面对象完全没被通知——
+它们各自有一份独立的进度条和来源文件。
+
+改法：
+- `PipelinePage` 补 `set_progress(value, text)`、`set_stage(i, state, text)`、`reset_stages()`
+- 窗口新增三个方法，按一键出片的骨架把总进度拆给两页：
+  - `_begin_oneshot_pages(path)`：两页都填上文件名、清零进度、切 running
+  - `_sync_oneshot_pages(value, text)`：识别 0~52 归 02，翻译 56~88 归 03，封装 88~100 归 03
+  - `_finish_oneshot_pages(ok, reason)`：done/error 收尾
+- 阶段行按实际发生的事标注：一键出片直接用源视频，不单独封日语 MKV（02 的 MUX 标「跳过」），
+  也不从 MKV 里提取字幕（03 的 EXTRACT 标「跳过」）
+
+**顺带发现**：工作区里 `model_picker.py` / `settings_data.py` 被某个编辑器的冲突合并
+回退到了 12-07 之前的版本（缺 `set_cancelling`、缺 `_DownloadJob`）。
+已用 `git checkout --` 恢复到 HEAD，否则这一版会把下载修复全部回退掉。
+残留的「amml 的冲突副本」文件没有删除，只提交了本次改动。

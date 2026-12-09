@@ -258,6 +258,25 @@ class PipelinePage(QWidget):
         if self.primary_button.isEnabled() or not self._has_file:
             self.primary_button.set_state("normal" if self._has_file else "disabled")
 
+    def set_progress(self, value: float, text: str = "") -> None:
+        """外部（工作台的一键出片）驱动这一页的进度条。"""
+        value = max(0.0, min(100.0, float(value)))
+        self.progress.set(value)
+        self.progress_value.setText("%d%%" % round(value))
+
+        if text:
+            self.progress_text.setText(text)
+
+    def set_stage(self, index: int, state: str, text: str | None = None) -> None:
+        rows = getattr(self, "stage_rows", [])
+
+        if 0 <= index < len(rows):
+            rows[index].set_state(state, text)
+
+    def reset_stages(self) -> None:
+        for row in getattr(self, "stage_rows", []):
+            row.set_state("pending")
+
     def set_state(self, state: str) -> None:
         if state == "running":
             self.browse_button.set_state("disabled")

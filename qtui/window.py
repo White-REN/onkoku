@@ -305,6 +305,8 @@ class MainWindow(QMainWindow):
                 japanese.set_status("done", "日语字幕完成", 100.0)
                 translate.set_status("running", text, 92.0)
 
+            self._sync_oneshot_pages(value, text)
+
         def on_status(state: str) -> None:
             self._set_job_state("oneshot", state)
 
@@ -325,6 +327,8 @@ class MainWindow(QMainWindow):
                 target = japanese if not translate.bar.value() else translate
                 target.set_status("error", reason or "失败")
 
+            self._finish_oneshot_pages(ok, reason)
+
         controller.finished.connect(on_finished)
 
         def start() -> None:
@@ -341,9 +345,101 @@ class MainWindow(QMainWindow):
                 return
 
             home.progress_status.setText("启动…")
+            self._begin_oneshot_pages(path)
             controller.run("一键出片", paths.script_command("main.py", "--full", path))
 
         home.start_clicked.connect(start)
+
+    # --------------------------------------------------------
+    # 一键出片时驱动 02 / 03 两个页面
+    # --------------------------------------------------------
+
+    def _begin_oneshot_pages(self, path: str) -> None:
+        """一键出片把它跑的文件与运行态同步到「日语字幕」和「字幕翻译」两页。
+
+        这两页各有一份自己的进度条和来源文件，任务由工作台发起时它们原本
+        什么都不知道：文件仍显示「未选择视频文件」，进度条也不动。
+        """
+        from pathlib import Path
+
+        name = Path(path).name
+
+        for key in ("japanese", "translate"):
+            page = self.pages.get(key)
+
+            if page is None:
+                continue
+
+            page.set_file(name)
+            page.reset_stages()
+            page.set_progress(0.0, "等待中")
+            page.set_state("running")
+
+        self._oneshot_source = name
+
+    def _sync_oneshot_pages(self, value: float, text: str) -> None:
+        """总进度换算成各页自己的阶段进度。
+
+        一键出片的骨架：识别 0~52、断句 52~56、翻译 56~88、封装 88~100。
+        02 页只负责前半段，03 页负责后半段，所以各自归一化到 0~100。
+        """
+        japanese = self.pages.get("japanese")
+        translate = self.pages.get("translate")
+
+        if japanese is not None:
+            percent = 100.0 if value >= 56 else min(100.0, value / 52.0 * 100.0)
+            japanese.set_progress(percent, text if value < 56 else "日语字幕完成")
+
+            if value < 50:
+                japanese.set_stage(0, "running", "语音识别")
+                japanese.set_stage(1, "pending")
+            elif value < 56:
+                japanese.set_stage(0, "done")
+                japanese.set_stage(1, "running", "断句")
+            else:
+                japanese.set_stage(0, "done")
+                japanese.set_stage(1, "done")
+                # 一键出片直接产出双语 MKV，不单独封日语 MKV
+                japanese.set_stage(2, "pending", "跳过")
+
+        if translate is not None:
+            if value < 56:
+                translate.set_progress(0.0, "等待识别完成")
+                translate.set_stage(0, "pending", "跳过")
+                translate.set_stage(1, "pending")
+            elif value < 88:
+                translate.set_progress((value - 56.0) / 32.0 * 100.0, text)
+                translate.set_stage(0, "pending", "跳过")
+                translate.set_stage(1, "running", "翻译")
+            else:
+                translate.set_progress(min(99.0, 90.0 + (value - 88.0) * 0.9), text)
+                translate.set_stage(1, "done")
+                translate.set_stage(2, "running", "封装")
+
+    def _finish_oneshot_pages(self, ok: bool, reason: str) -> None:
+        japanese = self.pages.get("japanese")
+        translate = self.pages.get("translate")
+
+        for page in (japanese, translate):
+            if page is None:
+                continue
+
+            page.set_state("done" if ok else "error")
+
+            if ok:
+                page.set_progress(100.0, "完成")
+            else:
+                page.progress_text.setText(reason or "失败")
+
+        if ok and japanese is not None:
+            japanese.set_stage(0, "done")
+            japanese.set_stage(1, "done")
+            japanese.set_stage(2, "pending", "跳过")
+
+        if ok and translate is not None:
+            translate.set_stage(0, "pending", "跳过")
+            translate.set_stage(1, "done")
+            translate.set_stage(2, "done")
 
     def _on_page_status(self, key: str, state: str) -> None:
         self._set_job_state(key, state)
