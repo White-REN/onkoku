@@ -1615,3 +1615,20 @@ Gemini 复核补充的三处兜底，已全部加上：
 
 - 构建 5 分 26 秒，Onkoku-2.7.0-Setup.exe
 - 安装退出码 0，exe 时间 14:49，已启动（PID 26304）
+
+## 2026-12-09 按钮状态第三轮（横幅按钮 + 外部驱动禁用 + 只读锁定）
+
+用户反馈「选择视频并开始」运行中还能点。查明是工作台横幅按钮完全没有运行态，
+点了会静默走进 start() 的取消分支。
+
+- `HomePage.set_running()`：选择视频并开始 ⇄ 取消出片
+- `HomePage.set_cancelling()`：点取消后立刻「正在取消…」并禁用，避免连点
+- Gemini 审核又指出三条，均已修：
+  1. 一键出片期间 02/03 主按钮被我上一版 `set_state("running")` 点亮了 → 新增
+     `_external` 标记，外部驱动时保持禁用（否则点下去会再起一个并发进程）
+  2. 单页取消缺中间态 → `PipelinePage.set_cancelling()`，`_on_primary` 调用
+  3. `set_locked` 漏锁 API 输入框与词表 → 用 `setReadOnly`（保留可读可复制）
+
+实测：出片中 02 主按钮禁用 / 切模型禁用 / API 只读；单页运行中按钮为可点的「取消」；
+取消后进程退出即恢复。Gemini 第三轮确认状态机闭合，只让核对
+`_begin_oneshot_pages` 的调用顺序——确认是 `set_external_file` 在 `set_state` 之前。

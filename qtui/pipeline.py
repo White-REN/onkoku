@@ -240,6 +240,7 @@ class PipelinePage(QWidget):
 
         self._has_file = False
         self._running = False
+        self._external = False
         self.set_state("idle")
 
     def _on_shortcut_start(self) -> None:
@@ -247,6 +248,7 @@ class PipelinePage(QWidget):
             self.primary_clicked.emit()
 
     def set_file(self, name: str) -> None:
+        self._external = False
         clean = (name or "").strip()
         if clean:
             self._has_file = True
@@ -264,6 +266,11 @@ class PipelinePage(QWidget):
         else:
             self.primary_button.set_state("normal" if self._has_file else "disabled")
 
+    def set_cancelling(self) -> None:
+        """点了取消、进程还没退干净：按钮先失效，避免连点。"""
+        self.primary_button.setText("正在取消…")
+        self.primary_button.set_state("disabled")
+
     def set_external_file(self, name: str) -> None:
         """来源由别的页面（工作台的一键出片）驱动。
 
@@ -276,6 +283,9 @@ class PipelinePage(QWidget):
         self.source_name.setText(clean or "未选择视频文件")
         self.source_name.setStyleSheet(f"color: {TEXT}; background: transparent;")
         self.source_name.setToolTip("由工作台的一键出片驱动")
+        # 外部驱动期间按钮必须一直禁用：set_state("running") 会把主按钮点亮，
+        # 用户点下去会走本页自己的 start()，再起一个并发进程
+        self._external = True
         self.primary_button.set_state("disabled")
 
     def set_progress(self, value: float, text: str = "") -> None:
@@ -305,7 +315,9 @@ class PipelinePage(QWidget):
             self.open_button.set_state("disabled")
             # 不能用 busy：Btn 在 busy 态会忽略 setText，主按钮就永远显示
             # 「开始生成字幕」，而且被禁用，点不了也就取消不了
-            self.primary_button.set_state("normal")
+            self.primary_button.set_state(
+                "disabled" if getattr(self, "_external", False) else "normal"
+            )
         elif state in ("done", "error"):
             self.browse_button.set_state("normal")
             self.primary_button.set_state("normal" if self._has_file else "disabled")

@@ -229,6 +229,7 @@ class HomePage(QWidget):
 
         self.start_btn = Btn("选择视频并开始", style="accent", height=34, padx=20, parent=banner)
         self.start_btn.clicked.connect(self.start_clicked.emit)
+        self._running = False
         top_row.addWidget(self.start_btn, 0, Qt.AlignmentFlag.AlignVCenter)
 
         banner.body.addLayout(top_row)
@@ -332,3 +333,18 @@ class HomePage(QWidget):
         footer.addWidget(lbl_engine, 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
 
         root.addLayout(footer)
+
+    def set_running(self, running: bool) -> None:
+        """一键出片运行中，横幅按钮变成「取消出片」。
+
+        原来按钮一直写着「选择视频并开始」且可点，用户不知道点下去是取消，
+        看着就像"任务在跑但按钮还能按"。
+        """
+        self._running = running
+        self.start_btn.setText("取消出片" if running else "选择视频并开始")
+        self.start_btn.set_state("normal")
+
+    def set_cancelling(self) -> None:
+        """点了取消、进程还没退干净：按钮先失效，避免连点堆一串 cancel。"""
+        self.start_btn.setText("正在取消…")
+        self.start_btn.set_state("disabled")

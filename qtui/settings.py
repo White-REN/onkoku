@@ -497,6 +497,19 @@ class SettingsPage(QWidget):
             segmented.setEnabled(not locked)
             segmented.setToolTip("任务运行中，结束后可切换" if locked else "")
 
+        # 用 setReadOnly 而不是 setEnabled：保留文字可读、可复制，只是不能改
+        for name in ("url_edit", "key_edit", "model_edit"):
+            editor = getattr(card, name, None)
+
+            if editor is not None:
+                editor.setReadOnly(locked)
+
+        glossary = getattr(self, "glossary", None)
+        editor = getattr(glossary, "editor", None) if glossary is not None else None
+
+        if editor is not None:
+            editor.setReadOnly(locked)
+
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)

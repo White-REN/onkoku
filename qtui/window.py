@@ -309,6 +309,7 @@ class MainWindow(QMainWindow):
 
         def on_status(state: str) -> None:
             self._set_job_state("oneshot", state)
+            home.set_running(state == "running")
 
         controller.progress.connect(on_progress)
         controller.status.connect(on_status)
@@ -333,6 +334,8 @@ class MainWindow(QMainWindow):
 
         def start() -> None:
             if controller.busy:
+                # 子进程退出要几百毫秒，这期间按钮还写着「取消出片」就会被连点
+                home.set_cancelling()
                 controller.cancel()
                 return
 
@@ -356,6 +359,7 @@ class MainWindow(QMainWindow):
                 return
 
             home.progress_status.setText("启动…")
+            home.set_running(True)
             self._begin_oneshot_pages(path)
             controller.run("一键出片", paths.script_command("main.py", "--full", path))
 
