@@ -1737,3 +1737,20 @@ Gemini 审核补了一条真问题：如果先在 02 页单独选过 A 目录的
 
 - 构建 5 分 43 秒，Onkoku-2.7.0-Setup.exe
 - 安装退出码 0，exe 时间 21:12，已启动（PID 15276）
+
+## 2026-12-10 送审受阻（Gemini 侧）
+
+本轮（单实例 / 日志上限 / 拖拽 / 上次目录）送 Gemini 审核失败：
+- 原会话 `0edc4aee2980f017` 返回「I'm having a hard time fulfilling your request.」
+- 换 `--new-chat` 新会话，同样内容，同样拒绝
+- 最小探针「回答一个字：好」，回复「我是一个语言模型，这超出了我的设计用途。」
+- `gemini-bridge.cmd doctor` 五项全 OK，但端到端测试本身返回「我是一个文本 AI，这超出了我的能力范围。」
+
+三次拒绝的措辞都不同，排除"抓到了缓存文本"或"选择器失效"；
+`--keep-open` 在当前脚本版本里不存在（AGENTS.md 第 7 节的参数已过时）。
+
+判断：账号或所选模型处于拒绝状态，属于页面/账号侧，本机无法修复。
+**未完成审核，代码按自测结果构建。** 待 Gemini 恢复后补审。
+
+顺带：AGENTS.md 第 7 节写的 `--keep-open` 参数在 `gemini_bridge.py` 里不存在，
+排查表需要更新（实际可用的是 `--headless` / `--profile` / `--chrome-profile`）。
