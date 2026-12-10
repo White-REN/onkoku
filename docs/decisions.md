@@ -1708,3 +1708,27 @@ Gemini 审核补了一条真问题：如果先在 02 页单独选过 A 目录的
 
 `QPlainTextEdit` 没设上限，两小时的片子 whisper 会刷几千行，文档一直长、
 长任务越跑越卡。加 `setMaximumBlockCount(3000)`。
+
+## 2026-12-10 拖拽选文件 + 记住上次目录
+
+### 拖拽
+
+`PipelinePage` 开 `setAcceptDrops(True)`，实现 `dragEnterEvent` / `dragMoveEvent` /
+`dropEvent`，`_accepts_drop()` 由子类决定收什么：
+- 02 日语字幕：收全部视频（mp4/mkv/avi/mov/webm/flv）
+- 03 字幕翻译：只收 `.mkv`——它吃的是日语字幕 MKV，拖 mp4 进去 `--translate`
+  会报一条很难懂的错
+
+拖拽逻辑放在基类 `pipeline.py` 而不是 `pages.py`（`PipelinePage` 定义在那里，
+`pages.py` 只是导入）。
+
+### 上次目录
+
+浏览对话框原来固定从 `""` 开始，每次都要重新导航。`_last_dir()` 按优先级给：
+当前文件的父目录 → `_last_output_dir` → 空（交给系统默认）。
+
+实测：
+- 拖视频 → dragEnter/Drop 均接受，来源更新，按钮点亮
+- 拖 txt → 拒绝，来源不变
+- 03 拖 mp4 → 拒绝；拖 .ja.mkv → 接受
+- `_last_dir` 正确返回文件所在目录

@@ -180,7 +180,7 @@ class _JobPage(PipelinePage):
 
     def _on_browse(self) -> None:
         path, _ = QFileDialog.getOpenFileName(
-            self, self.dialog_title, "", self.dialog_filter,
+            self, self.dialog_title, self._last_dir(), self.dialog_filter,
         )
 
         if path:
@@ -302,6 +302,10 @@ class TranslatePage(_JobPage):
 
     dialog_title = "选择日语字幕 MKV"
     dialog_filter = "MKV 视频 (*.mkv);;所有文件 (*.*)"
+
+    def _accepts_drop(self, path) -> bool:
+        # 翻译段吃的是日语字幕 MKV，拖个 mp4 进来 --translate 会报难懂的错
+        return path.suffix.lower() == ".mkv"
 
     def set_video(self, path: str) -> None:
         self.mkv_path = path

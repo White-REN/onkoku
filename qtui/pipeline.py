@@ -1,5 +1,7 @@
 """两页共用的流水线页面模板。"""
 
+from pathlib import Path
+
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
@@ -23,6 +25,9 @@ from qtui.theme import (
     font_ui,
 )
 from qtui.widgets import SectionHeading, Bar, Btn, Card, LogPanel, StageRow
+
+DROP_VIDEO_EXTS = {".mp4", ".mkv", ".avi", ".mov", ".webm", ".flv"}
+
 
 class PipelinePage(QWidget):
     """日语字幕 / 字幕翻译共用的单任务流水线页面模板。"""
@@ -238,6 +243,8 @@ class PipelinePage(QWidget):
             shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
             shortcut.activated.connect(self._on_shortcut_start)
 
+        self.setAcceptDrops(True)
+
         self._has_file = False
         self._running = False
         self._external = False
@@ -246,6 +253,63 @@ class PipelinePage(QWidget):
     def _on_shortcut_start(self) -> None:
         if self.primary_button.isEnabled():
             self.primary_clicked.emit()
+
+    def _last_dir(self) -> str:
+        """浏览对话框的起始目录：优先用当前文件所在目录。"""
+        for attr in ("video_path", "mkv_path"):
+            value = getattr(self, attr, None)
+
+            if value:
+                folder = Path(value).parent
+
+                if folder.exists():
+                    return str(folder)
+
+        last = getattr(self, "_last_output_dir", None)
+
+        if last and Path(last).exists():
+            return str(last)
+
+        return ""
+
+    # ---- 拖拽：把视频拖进页面直接选中 ----
+
+    def _accepts_drop(self, path: Path) -> bool:
+        """子类可覆盖：这条流水线接受哪些文件。默认收视频。"""
+        return path.suffix.lower() in DROP_VIDEO_EXTS
+
+    def dragEnterEvent(self, event) -> None:
+        if not event.mimeData().hasUrls():
+            event.ignore()
+            return
+
+        for url in event.mimeData().urls():
+            if url.isLocalFile() and self._accepts_drop(Path(url.toLocalFile())):
+                event.acceptProposedAction()
+                return
+
+        event.ignore()
+
+    def dragMoveEvent(self, event) -> None:
+        self.dragEnterEvent(event)
+
+    def dropEvent(self, event) -> None:
+        if not event.mimeData().hasUrls():
+            event.ignore()
+            return
+
+        for url in event.mimeData().urls():
+            if not url.isLocalFile():
+                continue
+
+            path = Path(url.toLocalFile())
+
+            if self._accepts_drop(path):
+                self.set_video(str(path))
+                event.acceptProposedAction()
+                return
+
+        event.ignore()
 
     def set_file(self, name: str) -> None:
         self._external = False
