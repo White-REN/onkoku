@@ -256,14 +256,13 @@ class PipelinePage(QWidget):
 
     def _last_dir(self) -> str:
         """浏览对话框的起始目录：优先用当前文件所在目录。"""
-        for attr in ("video_path", "mkv_path"):
-            value = getattr(self, attr, None)
+        current = self._current_file_path()
 
-            if value:
-                folder = Path(value).parent
+        if current:
+            folder = Path(current).parent
 
-                if folder.exists():
-                    return str(folder)
+            if folder.exists():
+                return str(folder)
 
         last = getattr(self, "_last_output_dir", None)
 
@@ -274,12 +273,18 @@ class PipelinePage(QWidget):
 
     # ---- 拖拽：把视频拖进页面直接选中 ----
 
+    def _current_file_path(self) -> str | None:
+        """本页当前选中的文件。子类覆盖（video_path / mkv_path）。"""
+        return None
+
     def _accepts_drop(self, path: Path) -> bool:
         """子类可覆盖：这条流水线接受哪些文件。默认收视频。"""
         return path.suffix.lower() in DROP_VIDEO_EXTS
 
     def dragEnterEvent(self, event) -> None:
-        if not event.mimeData().hasUrls():
+        # 跑着任务的时候不收：两小时的识别跑到一半被换掉源文件，
+        # 页面状态和正在跑的进程就对不上了
+        if self._running or not event.mimeData().hasUrls():
             event.ignore()
             return
 
@@ -294,7 +299,7 @@ class PipelinePage(QWidget):
         self.dragEnterEvent(event)
 
     def dropEvent(self, event) -> None:
-        if not event.mimeData().hasUrls():
+        if self._running or not event.mimeData().hasUrls():
             event.ignore()
             return
 
@@ -304,7 +309,9 @@ class PipelinePage(QWidget):
 
             path = Path(url.toLocalFile())
 
-            if self._accepts_drop(path):
+            # 只在真正落地时检查是不是文件：dragEnter 阶段查 is_file()
+            # 会在网络盘上频繁触发 I/O，拖拽会卡
+            if path.is_file() and self._accepts_drop(path):
                 self.set_video(str(path))
                 event.acceptProposedAction()
                 return

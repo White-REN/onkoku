@@ -16,8 +16,12 @@ from qtui.window import MainWindow
 
 
 def create_app(argv: list[str] | None = None) -> tuple[QApplication, MainWindow]:
-    """建应用与主窗口，供启动和测试共用。"""
-    app = QApplication(argv if argv is not None else sys.argv)
+    """建应用与主窗口，供启动和测试共用。
+
+    复用已有的 QApplication：`run()` 需要先有 app 才能弹「已在运行」的提示框，
+    这里再 new 一个会报 "A QApplication instance already exists"。
+    """
+    app = QApplication.instance() or QApplication(argv if argv is not None else sys.argv)
     app.setApplicationName("Onkoku")
     app.setApplicationDisplayName("Onkoku")
     app.setAttribute(Qt.ApplicationAttribute.AA_DontCreateNativeWidgetSiblings, True)
@@ -40,16 +44,17 @@ def create_app(argv: list[str] | None = None) -> tuple[QApplication, MainWindow]
 
 
 def run() -> int:
-    # 先抢单实例锁，再建窗口：第二个实例连上就直接退出，
-    # 否则两个窗口会抢同一个临时目录和 llama-server 端口
+    from PySide6.QtWidgets import QMessageBox
+
     from qtui.single_instance import SingleInstance
+
+    # 必须先有 QApplication：没有它的时候构造任何 QWidget（包括 QMessageBox）
+    # 都会让进程直接崩掉——第二个实例原本就是这样死的，而不是弹提示。
+    app = QApplication.instance() or QApplication(sys.argv)
 
     guard = SingleInstance()
 
     if not guard.try_acquire():
-        # 第二个实例：说清楚为什么不开，而不是静默退出
-        from PySide6.QtWidgets import QMessageBox
-
         box = QMessageBox()
         box.setWindowTitle("Onkoku 已在运行")
         box.setIcon(QMessageBox.Icon.Information)
@@ -62,7 +67,11 @@ def run() -> int:
         box.exec()
         return 0
 
-    app, window = create_app()
-    app.aboutToQuit.connect(guard.release)
-    window.show()
-    return app.exec()
+    try:
+        _, window = create_app()
+        window.show()
+        return app.exec()
+    finally:
+        # 不用 aboutToQuit：正常退出和异常退出（sys.exit / 未捕获异常）都走这里，
+        # 一处收口比两个入口可靠。release() 幂等，重复调用无害。
+        guard.release()

@@ -1762,3 +1762,32 @@ Gemini 审核补了一条真问题：如果先在 02 页单独选过 A 目录的
   但失败残留的 `dist/Onkoku` 让重试被批量删除策略拦下。
 - 移走 `dist/Onkoku` 后重建成功：5 分 09 秒，0.89 GB
 - 静默安装退出码 0，exe 时间 21:33，**未启动**（用户要求做完只装不开）
+
+## 2026-12-11 Gemini 恢复后的补审（5 条，全部采纳）
+
+上一轮送审被 Gemini 拒绝（账号/模型侧），12-11 上午恢复，补审通过。
+
+### 致命：第二个实例会崩，而不是弹提示
+
+`run()` 里先抢锁、抢不到再 `QMessageBox()`——但那时 **QApplication 还没创建**。
+实测确认：只打印一行就死，退出码 127。也就是说「已在运行」的提示从来没出现过，
+用户看到的是第二个进程无声消失（或崩溃）。
+
+改法：`run()` 开头先 `QApplication.instance() or QApplication(sys.argv)`，再抢锁；
+`create_app()` 同步改成复用已有实例（否则会报 "A QApplication instance already exists"）。
+
+实测：第一个实例持有锁时启动第二个，能停在「Onkoku 已在运行」对话框（存活 5 秒、标题正确）。
+
+### 其余四条
+
+| 问题 | 改法 |
+|---|---|
+| 锁只在 `aboutToQuit` 释放，异常路径会漏 | 改成 `try/finally`，一处收口 |
+| 拖拽不判运行态，跑着两小时任务被拖入新视频会篡改源路径 | `dragEnterEvent` / `dropEvent` 开头判 `self._running`，直接 ignore |
+| 名为 `xxx.mkv` 的文件夹能通过后缀校验 | `dropEvent` 里加 `path.is_file()`（只在落地时查，避免网络盘悬停卡顿） |
+| `_last_dir()` 靠 `getattr` 反射子类属性 | 基类加 `_current_file_path()` 钩子，两个子类各自实现 |
+
+### 顺带
+
+`AGENTS.md` 第 7 节写的 `--keep-open` 参数在 `gemini_bridge.py` 里不存在
+（上一轮排查时踩到），实际只有 `--headless` / `--profile` / `--chrome-profile`。

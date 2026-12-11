@@ -269,6 +269,9 @@ class JapanesePage(_JobPage):
     dialog_title = "选择视频"
     dialog_filter = "视频文件 (*.mp4 *.mkv *.avi *.mov *.webm *.flv);;所有文件 (*.*)"
 
+    def _current_file_path(self):
+        return self.video_path
+
     def set_video(self, path: str) -> None:
         self.video_path = path
         self.set_output_dir(Path(path).parent)
@@ -306,6 +309,9 @@ class TranslatePage(_JobPage):
     def _accepts_drop(self, path) -> bool:
         # 翻译段吃的是日语字幕 MKV，拖个 mp4 进来 --translate 会报难懂的错
         return path.suffix.lower() == ".mkv"
+
+    def _current_file_path(self):
+        return self.mkv_path
 
     def set_video(self, path: str) -> None:
         self.mkv_path = path
