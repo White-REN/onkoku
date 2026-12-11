@@ -38,8 +38,11 @@ def main() -> int:
     from PySide6.QtWidgets import QApplication
 
     import paths
+    from _harness import setup_env
     from qtui.theme import apply_theme
     from qtui.window import MainWindow
+
+    setup_env()
 
     app = QApplication(sys.argv[:1])
     apply_theme(app)
@@ -53,6 +56,7 @@ def main() -> int:
 
     started = time.time()
     last = [-100.0]
+    passed = [False]
 
     def stamp() -> str:
         return "%6.1fs" % (time.time() - started)
@@ -77,6 +81,8 @@ def main() -> int:
               ("%.0f MB" % (out.stat().st_size / 1024 / 1024)) if out.exists() else "",
               flush=True)
 
+        tracks = []
+
         if out.exists():
             probe = subprocess.run(
                 [str(paths.FFMPEG_EXE), "-hide_banner", "-i", str(out)],
@@ -87,6 +93,10 @@ def main() -> int:
             print("字幕轨:", len(tracks), flush=True)
             for line in tracks:
                 print("  " + line, flush=True)
+
+        # 退出码要反映真实结果，否则脚本永远"通过"
+        passed[0] = bool(ok) and out.exists() and len(tracks) >= 2
+        print("结论:", "通过" if passed[0] else "未通过", flush=True)
 
         app.quit()
 
@@ -99,7 +109,7 @@ def main() -> int:
 
     QTimer.singleShot(1500, go)
     app.exec()
-    return 0
+    return 0 if passed[0] else 1
 
 
 if __name__ == "__main__":

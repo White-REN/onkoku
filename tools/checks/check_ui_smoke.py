@@ -1,6 +1,6 @@
 """界面能不能起来：四个页面、标题、截图。最基础的一道。"""
 
-from _harness import ROOT, bootstrap, check, equal, run
+from _harness import bootstrap, check, equal, run
 
 
 def main() -> None:
@@ -22,8 +22,12 @@ def main() -> None:
 
     shot = Path(tempfile.gettempdir()) / "onkoku_checks_home.png"
     ok = win.grab().save(str(shot))
-    check("能截图（说明渲染正常）", ok and shot.exists() and shot.stat().st_size > 5000,
-          str(shot))
+    good = ok and shot.exists() and shot.stat().st_size > 5000
+    check("能截图（说明渲染正常）", good, str(shot))
+
+    # 失败时保留截图方便排查，通过就删掉，别在临时目录里堆垃圾
+    if good:
+        shot.unlink(missing_ok=True)
 
 
 if __name__ == "__main__":

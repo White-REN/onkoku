@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from qtui.textutil import short_reason
 from qtui.theme import (
     ACCENT,
     BG,
@@ -335,7 +336,10 @@ class MainWindow(QMainWindow):
             else:
                 # Bar 暴露的是 progress 属性，不是 value()——写错会让
                 # 失败分支自己抛 AttributeError，收尾逻辑整段被跳过
-                target = japanese if not translate.bar.progress else translate
+                # 按阶段归属，不能看进度值：翻译刚启动就失败（模型加载失败、
+                # API 密钥无效）时进度还是 0，会被错判到识别页那张卡上
+                failed_phase = getattr(self, "_oneshot_phase", "recognize")
+                target = japanese if failed_phase in ("recognize", "sentence") else translate
                 target.set_status("error", self._short_reason(reason) or "失败")
 
             self._finish_oneshot_pages(ok, reason)
@@ -481,13 +485,7 @@ class MainWindow(QMainWindow):
 
     @staticmethod
     def _short_reason(reason: str, limit: int = 48) -> str:
-        """失败原因可能是一整段 stderr/JSON，直接铺到界面上会把布局撑坏。"""
-        text = " ".join((reason or "").split())
-
-        if len(text) <= limit:
-            return text
-
-        return text[:limit].rstrip() + "…"
+        return short_reason(reason, limit)
 
     def _finish_oneshot_pages(self, ok: bool, reason: str) -> None:
         japanese = self.pages.get("japanese")

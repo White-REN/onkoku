@@ -1951,3 +1951,34 @@ github 22 端口持续超时，改走 `ssh.github.com:443`：
 - 构建 5 分 37 秒，**0.88 GB**（去掉 tkinter 后比之前小 10MB 左右）
 - 安装退出码 0，exe 时间 17:59
 - 启动检查：正常起来（85 MB，标题 Onkoku），随即关闭，无残留
+
+## 2026-12-11 全量送审后的修复（两批审核共 9 条）
+
+### 代码批
+
+1. **build.py 跨卷 rename 会静默退化**：备份目录原本放在 `%TEMP%`，
+   工程不在 C: 盘时 `rename` 必抛 WinError 17，直接掉进 `_stale_` 分支
+   且永不清理。改成 `dist/_bak`（与 dist 同卷，rename 是纯元数据操作），
+   顺带把历史 `_stale_*` 也交给子进程清。
+2. **首页状态卡的失败归属仍在用进度值**：`not translate.bar.progress` 在
+   "翻译刚启动就失败"（模型加载失败、API 密钥无效）时进度还是 0，会把错误
+   算到识别页那张卡上。改成按 `_oneshot_phase` 判断。
+3. **权限放行没留痕**：`single_instance` 的 PermissionError 分支补一行 stderr。
+4. **清理失败完全静默**：`paths.release_temp_dir` 现在打印异常类型，
+   避免"临时目录越积越多"变成无头案。
+5. **截断逻辑重复**：`pages.py` 和 `window.py` 各写了一遍，抽到 `qtui/textutil.py`。
+6. `version.py` docstring 还提 `gui.py`（已删除），改掉。
+
+### 检查批
+
+7. **`e2e_oneshot.py` 永远返回 0**：流水线失败也"通过"。改成校验
+   `ok and 产物存在 and 字幕轨 >= 2`，写进退出码。
+8. **`check_single_instance.py` 动真实 `paths.APP_DATA`**：开发机开着应用时
+   会删掉真实锁或互相干扰。改成 monkeypatch 到临时目录。
+9. 补用例：多文件拖入取第一个、03 页拖文件夹拒收、断句段 52~56 不回跳、
+   进度单调性（0/10/30/52/54/56/70/88/95/100 全程不回退）、截图通过后清理。
+
+`_harness` 加了 `setup_env()`（e2e 复用，之前它自己没探运行期目录）
+和无显示环境下 `QT_QPA_PLATFORM=offscreen` 的兜底。
+
+全套 6 个检查 40+ 断言通过。

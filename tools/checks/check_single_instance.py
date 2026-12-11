@@ -6,12 +6,15 @@
 3. 释放后可以重新拿到
 4. 上次崩溃留下的僵尸锁（pid 已不存在）能被清掉，不把用户挡在外面
 
-不测弹窗本身（那要 QApplication + 阻塞 exec），只测锁语义。
+**锁目录指到临时目录**：直接操作真实的 `paths.APP_DATA` 有两个问题——
+开发机上正开着应用时会把它的锁删掉，或者反过来被它的锁干扰导致检查失败。
 """
 
 from _harness import bootstrap, check, run
 
+import shutil
 import socket
+import tempfile
 from pathlib import Path
 
 
@@ -31,38 +34,35 @@ def main() -> None:
     import paths
     from qtui.single_instance import SingleInstance
 
-    lock_path = paths.APP_DATA / "onkoku.lock"
+    real_app_data = paths.APP_DATA
+    sandbox = Path(tempfile.mkdtemp(prefix="onkoku_lock_"))
+    paths.APP_DATA = sandbox
+    lock_path = sandbox / "onkoku.lock"
 
-    # 1~3：正常语义
-    first = SingleInstance()
-    check("第一个实例拿到锁", first.try_acquire())
+    try:
+        first = SingleInstance()
+        check("第一个实例拿到锁", first.try_acquire())
 
-    second = SingleInstance()
-    check("第二个实例拿不到锁", not second.try_acquire())
+        second = SingleInstance()
+        check("第二个实例拿不到锁", not second.try_acquire())
 
-    first.release()
-    third = SingleInstance()
-    check("释放后可以重新拿到", third.try_acquire())
-    third.release()
+        first.release()
+        third = SingleInstance()
+        check("释放后可以重新拿到", third.try_acquire())
+        third.release()
 
-    # 4：僵尸锁（模拟进程被强杀后留下的文件）
-    if lock_path.exists():
-        lock_path.unlink()
+        # 僵尸锁（模拟进程被强杀后留下的文件）
+        lock_path.unlink(missing_ok=True)
+        _write_stale_lock(lock_path)
+        check("伪造的僵尸锁已写入", lock_path.exists())
 
-    _write_stale_lock(lock_path)
-    check("伪造的僵尸锁已写入", lock_path.exists())
-
-    fourth = SingleInstance()
-    check("僵尸锁能被清掉并抢到锁", fourth.try_acquire(),
-          "清不掉的话用户崩溃一次就再也打不开")
-    fourth.release()
-
-    # 收尾：别把测试留下的锁文件留给真实应用
-    if lock_path.exists():
-        try:
-            lock_path.unlink()
-        except OSError:
-            pass
+        fourth = SingleInstance()
+        check("僵尸锁能被清掉并抢到锁", fourth.try_acquire(),
+              "清不掉的话用户崩溃一次就再也打不开")
+        fourth.release()
+    finally:
+        paths.APP_DATA = real_app_data
+        shutil.rmtree(sandbox, ignore_errors=True)
 
 
 if __name__ == "__main__":

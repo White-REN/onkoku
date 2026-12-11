@@ -96,17 +96,37 @@ def main() -> None:
     check("文件夹落地被拒", not drop_ok)
     equal("02 来源未被文件夹改", jp.source_name.text(), "sample.mkv")
 
+    # 03 拖文件夹：后缀是 .mkv 但不是文件，落地必须拒
+    enter_ok, drop_ok = deliver(tr, fake_dir)
+    check("03 拖文件夹落地被拒", not drop_ok)
+
     # 运行中拒收
     jp._running = True
     enter_ok, drop_ok = deliver(jp, work / "other.mkv")
     check("运行中拒收拖拽", not enter_ok and not drop_ok)
     jp._running = False
 
-    # 清理
-    for item in (video, text, mp4):
-        item.unlink(missing_ok=True)
-    fake_dir.rmdir()
-    work.rmdir()
+    # 多文件一次拖入（常见误操作：把两集一起拖进来）
+    from PySide6.QtCore import QUrl
+
+    ep1 = work / "ep01.mkv"
+    ep2 = work / "ep02.mkv"
+    ep1.write_bytes(b"\x00" * 16)
+    ep2.write_bytes(b"\x00" * 16)
+
+    multi = FakeDropEvent([
+        QUrl.fromLocalFile(str(ep1)),
+        QUrl.fromLocalFile(str(ep2)),
+    ])
+    jp.dragEnterEvent(multi)
+    jp.dropEvent(multi)
+    check("多文件拖入：取第一个且不崩", multi.accepted is True)
+    equal("多文件取第一个", jp.source_name.text(), "ep01.mkv")
+
+    # 清理：用 rmtree，别让新增的测试文件把 rmdir 卡住
+    import shutil
+
+    shutil.rmtree(work, ignore_errors=True)
 
 
 if __name__ == "__main__":

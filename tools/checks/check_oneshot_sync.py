@@ -48,6 +48,30 @@ def main() -> None:
     equal("03 阶段行", [r._status.text() for r in tr.stage_rows],
           ["跳过", "完成", "完成"])
 
+    # 断句段（52~56）：02 已满，03 还没起步——这段最容易出现回跳
+    for value in (53.0, 54.5, 55.9):
+        win._sync_oneshot_pages(value, "断句与时间轴…")
+        equal(f"断句 {value}% 时 02 满", jp.progress_value.text(), "100%")
+        equal(f"断句 {value}% 时 03 仍为 0", tr.progress_value.text(), "0%")
+
+    # 单调性：喂一串递增进度，两页都不许回退
+    win._begin_oneshot_pages(r"C://fake//ep09.mkv")
+    last_jp = last_tr = -1
+    regress = []
+
+    for value in (0, 10, 30, 52, 54, 56, 70, 88, 95, 100):
+        win._sync_oneshot_pages(float(value), "推进")
+
+        jp_now = int(jp.progress_value.text().rstrip("%"))
+        tr_now = int(tr.progress_value.text().rstrip("%"))
+
+        if jp_now < last_jp or tr_now < last_tr:
+            regress.append((value, jp_now, tr_now))
+
+        last_jp, last_tr = jp_now, tr_now
+
+    check("进度单调不回跳", not regress, f"回跳点 {regress}")
+
     # 进度不允许超过 100
     win._sync_oneshot_pages(120.0, "越界测试")
     check("越界输入被夹住", jp.progress_value.text() == "100%"

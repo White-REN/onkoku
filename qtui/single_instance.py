@@ -13,6 +13,8 @@ llama-server 的固定端口（默认 8080）。同时开两个窗口会互相�
 
 from __future__ import annotations
 
+import sys
+
 from PySide6.QtCore import QLockFile, QObject
 
 import paths
@@ -48,6 +50,11 @@ class SingleInstance(QObject):
         # 权限问题不等于"已有实例"。网络盘、只读目录、被安全软件占用时
         # 锁写不进去，这时候把用户挡在外面是最糟的结果——宁可多开一个窗口。
         if self._lock.error() == QLockFile.LockError.PermissionError:
+            # 留痕：以后排查"为什么用户双开了"能对上
+            print(
+                "[single-instance] 锁文件权限不足，放行启动：%s" % self._path,
+                file=sys.stderr,
+            )
             return True
 
         return False

@@ -17,6 +17,7 @@ from PySide6.QtWidgets import QFileDialog
 
 from qtui import config
 from qtui.controller import JobController
+from qtui.textutil import short_reason
 from qtui.pipeline import PipelinePage
 
 
@@ -148,10 +149,7 @@ class _JobPage(PipelinePage):
         elif reason == "已取消":
             self.progress_text.setText("已取消")
         else:
-            short = " ".join((reason or "").split())
-
-            if len(short) > 48:
-                short = short[:48].rstrip() + "…"
+            short = short_reason(reason)
 
             self.progress_text.setText("失败：" + short if short else "失败")
             self.progress_text.setToolTip(reason or "")

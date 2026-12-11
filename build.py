@@ -120,7 +120,9 @@ def clean_dist():
     if not DIST.exists():
         return
 
-    backup_root = Path(os.environ.get("TEMP") or tempfile.gettempdir()) / "onkoku_build_bak"
+    # 备份必须放在同一个卷上：Windows 上 rename 跨盘符必定失败
+    # （WinError 17），一旦落到 except 分支就会在 dist/ 里堆 _stale_*。
+    backup_root = DIST.parent / "_bak"
     stamp = time.strftime("%m%d-%H%M%S")
 
     try:
@@ -138,15 +140,16 @@ def clean_dist():
             raise SystemExit(f"旧产物既移不走也改不了名：{DIST}\n{exc}")
 
     _prune_backups(backup_root, keep=2)
+    _prune_backups(DIST.parent, keep=0, prefix="_stale_")
 
 
-def _prune_backups(root, keep=2):
+def _prune_backups(root, keep=2, prefix=""):
     """尽力清理旧备份。放在子进程里做：被拦只死子进程，不影响构建。"""
     try:
         # 按修改时间排，不能按名字：名字里有 MMdd-HHMMSS 和手动的 2131 两种格式，
         # 字典序会把刚生成的当成最旧的删掉
         folders = sorted(
-            (p for p in root.iterdir() if p.is_dir()),
+            (p for p in root.iterdir() if p.is_dir() and p.name.startswith(prefix or "")),
             key=lambda p: p.stat().st_mtime,
         )
     except OSError:

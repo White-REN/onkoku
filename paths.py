@@ -212,8 +212,10 @@ def release_temp_dir(kind, folder, keep=False):
         #  结果产物都出来了却报"失败"）
         try:
             shutil.rmtree(folder)
-        except Exception:
-            pass
+        except Exception as exc:
+            # 不阻断任务，但要留痕：完全吞掉会让"临时目录越积越多"变成无头案
+            print("[paths] 清理临时目录失败：%s (%s)" % (folder, type(exc).__name__),
+                  file=sys.stderr)
 
     try:
         if lock.exists() and lock.read_text(encoding="utf-8").strip() == str(os.getpid()):

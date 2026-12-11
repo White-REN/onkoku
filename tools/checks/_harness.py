@@ -20,8 +20,8 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 
-def bootstrap():
-    """建 QApplication + 主窗口。运行期目录存在就指过去，没有也让界面起来。"""
+def setup_env() -> None:
+    """把运行期目录指到已安装的位置。e2e 脚本也复用这里，避免两边各写一遍。"""
     local = Path(os.environ.get("LOCALAPPDATA", str(Path.home())))
 
     runtime = local / "Programs" / "Onkoku" / "runtime"
@@ -36,6 +36,19 @@ def bootstrap():
 
     if trans.exists():
         os.environ.setdefault("ONKOKU_TRANSLATE_MODEL_DIR", str(trans))
+
+    # 无显示环境（CI）下退回离屏渲染，免得整片检查因为开不出窗口全红
+    if (
+        sys.platform not in ("win32", "darwin")
+        and not os.environ.get("DISPLAY")
+        and not os.environ.get("WAYLAND_DISPLAY")
+    ):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+
+def bootstrap():
+    """建 QApplication + 主窗口。运行期目录存在就指过去，没有也让界面起来。"""
+    setup_env()
 
     from qtui.app import create_app
 

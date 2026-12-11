@@ -5,7 +5,6 @@
 一处，界面上显示的和安装包文件名就对不上。
 
 现在统一从这里读：
-- `gui.py`（旧 Tk 界面）直接导入
 - `qtui/window.py` 拼成 `v2.7.0 · OFFLINE`
 - `build.py` 传给 ISCC：`/DAppVersion=2.7.0`，覆盖 iss 里的默认值
 """
