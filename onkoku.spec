@@ -73,13 +73,6 @@ hiddenimports += ["sudachidict_core"]
 # （platforms / styles / imageformats）需要 hook 收集，这里显式兜一层。
 hiddenimports += collect_submodules("qtui")
 
-hiddenimports += [
-    "tkinter",
-    "tkinter.filedialog",
-    "tkinter.messagebox",
-    "tkinter.font",
-]
-
 # 本机装了一堆跟这个工具无关的包，显式排除，避免被误收集导致体积暴涨。
 excludes = [
     # Qt 只用到 Widgets/Core/Gui，其余模块动辄几十 MB，显式排除
@@ -89,7 +82,7 @@ excludes = [
     "PySide6.QtMultimediaWidgets", "PySide6.QtBluetooth", "PySide6.QtSensors",
     "PySide6.QtSerialPort", "PySide6.QtPdf", "PySide6.QtSql", "PySide6.QtTest",
     "PySide6.QtOpenGL", "PySide6.QtOpenGLWidgets", "PySide6.QtDesigner",
-    # 旧界面已经不再启动，tkinter 别跟着进包（app.py 里还有 fallback，先留着）
+    # gui.py（Tk 旧界面）已删除，tkinter 没有任何引用点了，别跟着进包
     "matplotlib", "scipy", "numpy", "PIL", "trimesh", "shapely",
     "rtree", "mapbox_earcut", "pymeshfix", "kiwisolver", "contourpy",
     "fonttools", "networkx", "pyparsing", "dateutil", "tzdata",

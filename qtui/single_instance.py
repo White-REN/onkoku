@@ -45,6 +45,11 @@ class SingleInstance(QObject):
         if self._lock.removeStaleLockFile() and self._lock.tryLock(200):
             return True
 
+        # 权限问题不等于"已有实例"。网络盘、只读目录、被安全软件占用时
+        # 锁写不进去，这时候把用户挡在外面是最糟的结果——宁可多开一个窗口。
+        if self._lock.error() == QLockFile.LockError.PermissionError:
+            return True
+
         return False
 
     def release(self) -> None:

@@ -93,30 +93,11 @@ def main():
         paths.ensure_dirs()
         paths.migrate_config()
 
-        # 迁移期两条路都留着：ONKOKU_UI=tk 回到 Tk 版，
-        # 默认走 Qt；Qt 起不来时也自动退回 Tk，不至于打不开界面。
-        if os.environ.get("ONKOKU_UI", "qt").lower() == "tk":
-            import gui
+        # Tk 旧界面（gui.py）已退场：Qt 起不来时不再"退一步能开就行"，
+        # 而是如实报错退出。悄悄退到另一个界面会让问题更难发现。
+        from qtui.app import run
 
-            gui.Onkoku().mainloop()
-            return 0
-
-        try:
-            from qtui.app import run
-
-            return run()
-        except BaseException:
-            traceback.print_exc()
-
-            # 打包版没有收集 tkinter（PyInstaller 只跟着 app.py 的静态导入走），
-            # 在这里回退只会再抛一次 ModuleNotFoundError，干脆不装样子。
-            if getattr(sys, "frozen", False):
-                return 1
-
-            import gui
-
-            gui.Onkoku().mainloop()
-            return 0
+        return run()
 
     except SystemExit:
         raise
