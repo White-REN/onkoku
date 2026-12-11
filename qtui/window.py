@@ -331,8 +331,10 @@ class MainWindow(QMainWindow):
                 japanese.set_status("done", "日语字幕完成", 100.0)
                 translate.set_status("done", "双语 MKV 完成", 100.0)
             else:
-                target = japanese if not translate.bar.value() else translate
-                target.set_status("error", reason or "失败")
+                # Bar 暴露的是 progress 属性，不是 value()——写错会让
+                # 失败分支自己抛 AttributeError，收尾逻辑整段被跳过
+                target = japanese if not translate.bar.progress else translate
+                target.set_status("error", self._short_reason(reason) or "失败")
 
             self._finish_oneshot_pages(ok, reason)
 
@@ -475,6 +477,16 @@ class MainWindow(QMainWindow):
             page.set_state("idle")
             page.log_panel.append(">>> 一键出片已取消")
 
+    @staticmethod
+    def _short_reason(reason: str, limit: int = 48) -> str:
+        """失败原因可能是一整段 stderr/JSON，直接铺到界面上会把布局撑坏。"""
+        text = " ".join((reason or "").split())
+
+        if len(text) <= limit:
+            return text
+
+        return text[:limit].rstrip() + "…"
+
     def _finish_oneshot_pages(self, ok: bool, reason: str) -> None:
         japanese = self.pages.get("japanese")
         translate = self.pages.get("translate")
@@ -488,7 +500,11 @@ class MainWindow(QMainWindow):
 
             if failed_page is not None:
                 failed_page.set_state("error")
-                failed_page.progress_text.setText(reason or "失败")
+                failed_page.progress_text.setText(
+                    "失败：" + self._short_reason(reason) if reason else "失败"
+                )
+                # 完整原因挂在悬停提示上，界面上只留一行
+                failed_page.progress_text.setToolTip(reason or "")
                 failed_page.log_panel.append("!!! 一键出片失败：%s" % (reason or "未知原因"))
 
                 # 正在跑的那个阶段行标红，别停在绿色「进行中」
@@ -501,7 +517,13 @@ class MainWindow(QMainWindow):
 
             if other_page is not None:
                 other_page.set_state("done")
-                other_page.progress_text.setText("未执行（前一段失败）")
+
+                if failed_page is translate:
+                    # 翻译段出错时，识别段其实已经跑完了，别写成"未执行"
+                    other_page.progress_text.setText("日语字幕完成")
+                    other_page.set_progress(100.0)
+                else:
+                    other_page.progress_text.setText("未执行（前一段失败）")
 
             return
 

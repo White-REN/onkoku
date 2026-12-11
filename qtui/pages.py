@@ -148,7 +148,14 @@ class _JobPage(PipelinePage):
         elif reason == "已取消":
             self.progress_text.setText("已取消")
         else:
-            self.progress_text.setText("失败")
+            short = " ".join((reason or "").split())
+
+            if len(short) > 48:
+                short = short[:48].rstrip() + "…"
+
+            self.progress_text.setText("失败：" + short if short else "失败")
+            self.progress_text.setToolTip(reason or "")
+
             if reason:
                 self.log_panel.append("!!! " + reason)
 

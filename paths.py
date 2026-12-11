@@ -207,15 +207,18 @@ def release_temp_dir(kind, folder, keep=False):
     lock = TEMP_ROOT / f"{kind}.lock"
 
     if not keep:
+        # 清理只是收尾，失败了也不该把已经成功的任务判成失败
+        # （实测遇到过：删 181 个临时文件时被外部策略拦下，抛的不是 OSError，
+        #  结果产物都出来了却报"失败"）
         try:
             shutil.rmtree(folder)
-        except OSError:
+        except Exception:
             pass
 
     try:
         if lock.exists() and lock.read_text(encoding="utf-8").strip() == str(os.getpid()):
             lock.unlink()
-    except OSError:
+    except Exception:
         pass
 
     # 别让后续子进程继承一个已经不存在的目录
