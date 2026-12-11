@@ -138,8 +138,9 @@ gemini-bridge.cmd ask -f ctx.md "给出完整方案" -o plan.md
 |---|---|---|
 | `找不到输入框` | 未登录 / 登录过期 | 重跑 `init` |
 | 回复为空 | 选择器失效（Gemini 改版） | 更新脚本里的 `RESPONSE_SELECTORS` |
-| 卡住不动 | 页面有弹窗或限流提示 | 加 `--keep-open` 看实际页面 |
+| 卡住不动 | 页面有弹窗或限流提示 | `ask --keep-open "..."` 保持浏览器不关，自己看一眼。**注意这是子命令参数，必须放在 `ask` 之后**，放前面会被 argparse 拒绝（`unrecognized arguments`） |
 | 只拿到半截 | 回复太长被折叠 | 要求它分段输出，或 `-o` 落盘后再读 |
+| **所有回复都是拒绝**（连「回答一个字」都回「这超出了我的设计用途」） | 账号或所选模型处于拒绝状态，**不是脚本问题** | `doctor` 的端到端也会返回同样的拒绝，可据此排除脚本。停一段时间、换模型或换账号；本机无法修复 |
 | 复制 profile 后变成未登录 | Chrome 的 App-Bound Encryption 把 cookie 绑定在原路径 | 不要复制。用 `--profile system --chrome-profile "Profile N"` 在原路径上跑 |
 | 提示要验证 | 触发风控 | 停一段时间，手动在浏览器里用一次 |
 

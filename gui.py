@@ -44,7 +44,7 @@ FONT_UI = "Microsoft YaHei UI"
 FONT_MONO = "Consolas"
 
 APP_TITLE = "Onkoku"
-APP_VERSION = "2.7.0"
+from version import APP_VERSION  # 单一来源，改版本只改 version.py
 
 RADIUS = 10       # 卡片
 RADIUS_CTRL = 6   # 控件

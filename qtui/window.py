@@ -196,7 +196,9 @@ class MainWindow(QMainWindow):
         self.status_dot = StatusDot(footer)
         footer_layout.addWidget(self.status_dot)
 
-        ver_label = QLabel("v2.7.0 · OFFLINE", footer)
+        from version import APP_VERSION
+
+        ver_label = QLabel(f"v{APP_VERSION} · OFFLINE", footer)
         ver_label.setFont(font_mono(7))
         ver_label.setStyleSheet(f"color: {TEXT_3}; background: transparent;")
         footer_layout.addWidget(ver_label)

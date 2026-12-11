@@ -16,6 +16,8 @@ import argparse
 import os
 import shutil
 import subprocess
+
+from version import APP_VERSION
 import sys
 import time
 from pathlib import Path
@@ -168,7 +170,7 @@ def build_installer(iscc=None, runtime_src=None):
     runtime = resolve_runtime(runtime_src)
     result = subprocess.run(
         # 不要在值里自带引号：subprocess 会把它转义成 \"，Inno 收到的就是坏路径
-        [str(iscc), f"/DRuntimeSrc={runtime}", str(ISS)],
+        [str(iscc), f"/DRuntimeSrc={runtime}", f"/DAppVersion={APP_VERSION}", str(ISS)],
         cwd=str(ROOT),
     )
     if result.returncode != 0:

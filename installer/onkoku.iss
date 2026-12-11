@@ -14,7 +14,10 @@
 ;   %LOCALAPPDATA%\Onkoku\models
 
 #define AppName        "Onkoku"
-#define AppVersion     "2.7.0"
+; 版本号由 build.py 传进来（/DAppVersion=x.y.z），这里的值只是直接编译 iss 时的兜底
+#ifndef AppVersion
+  #define AppVersion   "2.7.0"
+#endif
 #define AppPublisher   "REN"
 #define AppExeName     "Onkoku.exe"
 #define AppId          "{{95B3E7CD-7ED5-482C-8335-C82372B5DC29}"

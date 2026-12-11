@@ -1830,3 +1830,30 @@ UI 侧同时验证通过：
 - 构建 4 分 48 秒，0.89 GB
 - 静默安装退出码 0，exe 时间 16:20，未启动
 - **推送未完成**：github 22 端口超时（校园网问题），本地领先 1 个提交，网络恢复后补推
+
+## 2026-12-11 B 项：失败提示、文档纠错、版本号收口
+
+### 版本号三处 → 一处
+
+新增 `version.py`（`APP_VERSION = "2.7.0"`）：
+- `gui.py` 直接 `from version import APP_VERSION`
+- `qtui/window.py` 侧边栏改成 `f"v{APP_VERSION} · OFFLINE"`
+- `installer/onkoku.iss` 改成 `#ifndef AppVersion / #define ... / #endif` 兜底，
+  `build.py` 传 `/DAppVersion=2.7.0` 覆盖
+
+以前改版本要同步三处，漏一处就会出现「界面显示 2.7.0、安装包叫 2.6.0」。
+实测：`version.py` / `gui.py` / 侧边栏三处读数一致。
+
+### AGENTS.md 排查表纠错
+
+`--keep-open` 其实**存在**，但它是子命令参数（定义在 `p_ask` 上），
+必须写在 `ask` 之后：`ask --keep-open "..."`。放前面会报 `unrecognized arguments`
+——上次排查就是这么踩的，误判成"参数不存在"。
+
+同时补了一行真实遇到的情况：**所有回复都是拒绝**（连「回答一个字」都回
+「这超出了我的设计用途」）时，是账号/模型状态问题，`doctor` 的端到端也会返回
+同样的拒绝，可据此排除脚本故障。
+
+### 失败提示（A 项已完成的部分）
+
+02/03 页失败时显示「失败：<截断原因>」，全文挂 tooltip；日志里仍保留完整原文。
