@@ -1891,3 +1891,30 @@ UI 侧同时验证通过：
 github 22 端口持续超时，改走 `ssh.github.com:443`：
 `git remote set-url origin ssh://git@ssh.github.com:443/White-REN/onkoku.git`，
 4 个积压提交一次推上去。
+
+## 2026-12-11 D-8：检查脚本收进仓库
+
+之前所有验证脚本都在 `%TEMP%`，下次要重新写一遍。现在收到 `tools/checks/`：
+
+| 脚本 | 管什么 |
+|---|---|
+| `check_ui_smoke.py` | 四页能开能切能渲染 |
+| `check_states.py` | 按钮启用、运行中「取消」、设置页锁定、横幅文案 |
+| `check_oneshot_sync.py` | 一键出片进度拆分与边界值 |
+| `check_finish.py` | 成功 / 失败 / 取消三条收尾 |
+| `check_dragdrop.py` | 拖拽接受与拒绝 |
+| `check_single_instance.py` | 锁的获取/占用/释放 |
+| `e2e_oneshot.py` | 手动跑，真实流水线 |
+
+`run_all.py` 依次起子进程跑（Qt 一个进程只能有一个 QApplication）。
+
+### 两个踩到的坑
+
+1. **读动画值会飘**：`Bar` 有 420ms 补间，断言 `progress` 拿到的是中间态，
+   机器快慢不同结果就不同。改成只断言同步写入的 `progress_value.text()`、
+   按钮可用性、阶段行文字。
+2. **构造真实拖拽事件会段错误**：事件循环没启动时 `QDragEnterEvent(...)`
+   直接让进程挂掉（退出码 139）。页面只用到 mimeData / acceptProposedAction /
+   ignore，改用假事件后稳定通过。
+
+全套 6 个检查约 20 秒，当前全部通过。
