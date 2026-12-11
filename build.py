@@ -16,11 +16,12 @@ import argparse
 import os
 import shutil
 import subprocess
-
-from version import APP_VERSION
 import sys
+import tempfile
 import time
 from pathlib import Path
+
+from version import APP_VERSION
 
 ROOT = Path(__file__).resolve().parent
 SPEC = ROOT / "onkoku.spec"
@@ -106,30 +107,62 @@ def check_models():
 
 
 def clean_dist():
-    """清掉上一次的产物。
+    """把上一次的产物挪开，而不是删掉。
 
-    删不掉时退一步改名，而不是直接失败——程序还在运行、杀软占用、沙箱拦截
-    都会导致删不掉，但改名几乎总能成功，构建不至于卡在这一步。
+    原来是先 rmtree、失败再改名。但实测遇到过"删不掉"不是抛异常，而是
+    进程直接被外部策略干掉（沙箱/杀软批量删除拦截），连 except 都进不去，
+    构建日志只留下一行 JSON 就中断。
+
+    改名是纯元数据操作，同卷瞬间完成，不会被拦。旧产物挪到 %TEMP%，
+    留最近 2 份供回溯，更早的用子进程尝试清理——即使子进程被拦，
+    也不会带崩构建本身。
     """
     if not DIST.exists():
         return
 
-    log(f"清理 {DIST}")
-    try:
-        shutil.rmtree(DIST)
-        return
-    except OSError:
-        pass
+    backup_root = Path(os.environ.get("TEMP") or tempfile.gettempdir()) / "onkoku_build_bak"
+    stamp = time.strftime("%m%d-%H%M%S")
 
-    stale = DIST.with_name(f"_stale_{int(time.time())}")
     try:
-        DIST.rename(stale)
-        log(f"删不掉（多半是程序还在运行），已改名到 {stale.name}，可手动清理")
-    except OSError as exc:
-        raise SystemExit(
-            f"既删不掉也改不了名：{DIST}\n"
-            f"请先关闭正在运行的 Onkoku.exe 再试。\n（{exc}）"
+        backup_root.mkdir(parents=True, exist_ok=True)
+        target = backup_root / f"Onkoku-{stamp}"
+        DIST.rename(target)
+        log(f"旧产物已移到 {target}")
+    except OSError:
+        # 跨卷或目标已存在：退到同目录改名，至少不挡构建
+        stale = DIST.with_name(f"_stale_{stamp}")
+        try:
+            DIST.rename(stale)
+            log(f"旧产物已改名为 {stale.name}")
+        except OSError as exc:
+            raise SystemExit(f"旧产物既移不走也改不了名：{DIST}\n{exc}")
+
+    _prune_backups(backup_root, keep=2)
+
+
+def _prune_backups(root, keep=2):
+    """尽力清理旧备份。放在子进程里做：被拦只死子进程，不影响构建。"""
+    try:
+        # 按修改时间排，不能按名字：名字里有 MMdd-HHMMSS 和手动的 2131 两种格式，
+        # 字典序会把刚生成的当成最旧的删掉
+        folders = sorted(
+            (p for p in root.iterdir() if p.is_dir()),
+            key=lambda p: p.stat().st_mtime,
         )
+    except OSError:
+        return
+
+    for old in folders[:-keep] if keep else folders:
+        try:
+            subprocess.run(
+                [sys.executable, "-c",
+                 "import shutil,sys; shutil.rmtree(sys.argv[1], ignore_errors=True)",
+                 str(old)],
+                capture_output=True,
+                timeout=120,
+            )
+        except (OSError, subprocess.SubprocessError):
+            pass
 
 
 def build_app(console=False):

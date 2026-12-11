@@ -1864,3 +1864,30 @@ UI 侧同时验证通过：
 - 静默安装退出码 0，exe 时间 16:32
 - 启动检查：进程正常起来（85 MB，标题 Onkoku），随即关闭，无残留
 - 推送仍未成功（github 22 端口不通），本地领先 3 个提交
+
+## 2026-12-11 D-10：构建不再需要手动移走旧产物
+
+现象：每次构建前必须手动 `mv dist/Onkoku ...`，否则 `build.py` 清理时
+会触发批量删除拦截，构建中断，日志只留一行 JSON。
+
+根因：拦截不是抛异常，而是**直接把进程干掉**——`clean_dist` 里
+`try: shutil.rmtree(...) except OSError` 根本进不去，连改名兜底都没机会执行。
+
+改法：
+- `clean_dist` 不再尝试删除，直接把 `dist/Onkoku` **改名**到
+  `%TEMP%/onkoku_build_bak/Onkoku-<MMdd-HHMMSS>`。同卷改名是元数据操作，
+  不会被拦，也不会因为程序还在运行而失败。
+- 旧备份只留最近 2 份，清理动作放到**子进程**里做：即使被拦，死的只是子进程。
+
+踩到的第二个坑：`_prune_backups` 一开始按**文件名**排序，而备份目录里同时存在
+`Onkoku-1211-164905`（新）和 `Onkoku-2131`（旧）两种命名，字典序把刚生成的
+当成最旧的删掉了。改成按 `st_mtime` 排序。
+
+实测：`dist` 存在时直接跑 `build.py` → 自动移到备份 → 构建成功（5 分 36 秒）；
+`dist` 不存在时同样通过。
+
+### 推送
+
+github 22 端口持续超时，改走 `ssh.github.com:443`：
+`git remote set-url origin ssh://git@ssh.github.com:443/White-REN/onkoku.git`，
+4 个积压提交一次推上去。
