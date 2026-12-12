@@ -60,6 +60,18 @@ def main() -> None:
     check("取消后 02 可重新选文件", jp.browse_button.isEnabled())
     equal("取消后首页进度", home.progress_text.text(), "0%")
 
+    # 8) 模型下载完成的反馈：按钮要能表达「已经下好了」，
+    #    否则 4.8GB 下完只是把列表刷一遍，用户看不出成没成
+    from qtui.model_picker import _PickerRow
+
+    row = _PickerRow(0, {"label": "测试模型", "size": "4.8 GB", "note": "", "installed": False})
+    equal("未安装时按钮文案", row.button.text(), "下载")
+
+    row.set_done()
+    equal("下载完成后按钮文案", row.button.text(), "已安装")
+    check("下载完成后按钮禁用", not row.button.isEnabled())
+    check("下载完成后有正反馈文案", "完成" in row.note.text(), row.note.text())
+
 
 if __name__ == "__main__":
     raise SystemExit(run(main))

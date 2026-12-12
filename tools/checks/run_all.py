@@ -22,6 +22,7 @@ CHECKS = [
     "check_oneshot_sync.py",
     "check_finish.py",
     "check_dragdrop.py",
+    "check_api_probe.py",
     "check_single_instance.py",
 ]
 

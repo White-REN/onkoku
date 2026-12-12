@@ -193,6 +193,22 @@ class _PickerRow(QWidget):
         )
         self._refresh_style()
 
+    def set_done(self, text: str = "已下载完成，可以点「确定」启用") -> None:
+        """下载成功的正反馈。
+
+        原来下完只是把列表刷一遍，按钮从「取消」变回「下载」——用户看不出
+        到底成没成，尤其 4.8GB 的模型下了半小时。这里明确给一句话。
+        """
+        self._downloading = False
+        self._cancelling = False
+        self._installed = True
+        self.status_label.setVisible(False)
+        self.button.setText("已安装")
+        self.button.set_state("disabled")
+        self.button.setVisible(True)
+        self.note.setText(text)
+        self.note.setStyleSheet(f"color: {ACCENT}; background: transparent;")
+
     def set_failed(self) -> None:
         """下载失败：右侧恢复成可点的「重试」，别让用户卡在百分比上。"""
         self._downloading = False

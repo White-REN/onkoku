@@ -398,6 +398,24 @@ class _ModelCard(Card):
         self.model_edit = _make_api_row("模型名", "gpt-4o-mini")
 
         api_layout.addSpacing(8)
+
+        probe_row = QHBoxLayout()
+        probe_row.setContentsMargins(0, 0, 0, 0)
+        probe_row.setSpacing(10)
+
+        self.api_probe_btn = Btn("测试连接", style="standard", height=26, padx=12, parent=page_api)
+        self.api_probe_btn.clicked.connect(self._on_probe_api)
+        probe_row.addWidget(self.api_probe_btn, 0, Qt.AlignmentFlag.AlignLeft)
+
+        self.api_probe_label = QLabel("", page_api)
+        self.api_probe_label.setFont(font_ui(8))
+        self.api_probe_label.setStyleSheet(f"color: {TEXT_3}; background: transparent;")
+        self.api_probe_label.setWordWrap(True)
+        probe_row.addWidget(self.api_probe_label, 1)
+
+        api_layout.addLayout(probe_row)
+        api_layout.addSpacing(8)
+
         api_hint = QLabel("走 OpenAI 兼容协议，地址填到 /v1/chat/completions 为止", page_api)
         api_hint.setFont(font_ui(8))
         api_hint.setStyleSheet(f"color: {TEXT_3}; background: transparent;")
@@ -407,6 +425,34 @@ class _ModelCard(Card):
         self.body.addWidget(self.stack)
 
         self.set_engine("local")
+
+    def _on_probe_api(self) -> None:
+        """测一下眼前的地址/密钥/模型名能不能通。结果直接写在按钮右边。"""
+        from qtui.api_probe import ApiProbe
+
+        self.api_probe_btn.setText("测试中…")
+        self.api_probe_btn.set_state("disabled")
+        self.api_probe_label.setText("正在连接模型服务…")
+        self.api_probe_label.setStyleSheet(f"color: {TEXT_3}; background: transparent;")
+
+        probe = ApiProbe(
+            self.url_edit.text().strip(),
+            self.key_edit.text().strip(),
+            self.model_edit.text().strip(),
+            self,
+        )
+        probe.finished.connect(self._on_probe_done)
+        self._api_probe = probe
+        probe.start()
+
+    def _on_probe_done(self, ok: bool, message: str) -> None:
+        self.api_probe_btn.setText("测试连接")
+        self.api_probe_btn.set_state("normal")
+
+        color = ACCENT if ok else DANGER
+        self.api_probe_label.setText(message)
+        self.api_probe_label.setStyleSheet(f"color: {color}; background: transparent;")
+        self.api_probe_label.setToolTip(message)
 
     def _on_segmented_changed(self, index: int) -> None:
         self.set_engine("api" if index == 1 else "local")

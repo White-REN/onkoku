@@ -28,6 +28,9 @@ from qtui.widgets import SectionHeading, Bar, Btn, Card, LogPanel, StageRow
 
 DROP_VIDEO_EXTS = {".mp4", ".mkv", ".avi", ".mov", ".webm", ".flv"}
 
+SOURCE_FORMATS = "MP4 · MKV · MOV · AVI · WEBM"
+SOURCE_HINT = "把文件拖进来，或点右侧「浏览」"
+
 
 class PipelinePage(QWidget):
     """日语字幕 / 字幕翻译共用的单任务流水线页面模板。"""
@@ -113,10 +116,11 @@ class PipelinePage(QWidget):
         self.source_name.setStyleSheet(f"color: {TEXT_2}; background: transparent;")
         src_info.addWidget(self.source_name)
 
-        src_formats = QLabel("MP4 · MKV · MOV · AVI · WEBM", self.source_card)
-        src_formats.setFont(font_ui(8))
-        src_formats.setStyleSheet(f"color: {TEXT_3}; background: transparent;")
-        src_info.addWidget(src_formats)
+        # 这行平时是格式说明，没选文件时变成引导语（初始就是没选的状态）
+        self.source_sub = QLabel(self.source_hint, self.source_card)
+        self.source_sub.setFont(font_ui(8))
+        self.source_sub.setStyleSheet(f"color: {TEXT_2}; background: transparent;")
+        src_info.addWidget(self.source_sub)
 
         src_row.addLayout(src_info, 1)
 
@@ -273,6 +277,18 @@ class PipelinePage(QWidget):
 
     # ---- 拖拽：把视频拖进页面直接选中 ----
 
+    source_formats = SOURCE_FORMATS
+    source_hint = SOURCE_HINT
+
+    def _sync_source_sub(self, has_file: bool) -> None:
+        """没选文件时那行小字转成引导语。"""
+        if has_file:
+            self.source_sub.setText(self.source_formats)
+            self.source_sub.setStyleSheet(f"color: {TEXT_3}; background: transparent;")
+        else:
+            self.source_sub.setText(self.source_hint)
+            self.source_sub.setStyleSheet(f"color: {TEXT_2}; background: transparent;")
+
     def _current_file_path(self) -> str | None:
         """本页当前选中的文件。子类覆盖（video_path / mkv_path）。"""
         return None
@@ -329,6 +345,8 @@ class PipelinePage(QWidget):
             self._has_file = False
             self.source_name.setText("未选择视频文件")
             self.source_name.setStyleSheet(f"color: {TEXT_2}; background: transparent;")
+
+        self._sync_source_sub(self._has_file)
         # 原来写成「按钮已启用 或 没有文件」才更新，选完文件时按钮恰恰是禁用的，
         # 条件不成立，于是永远是灰的。直接按 _has_file 决定即可，
         # 但正在跑的时候不能被选文件重新点亮。
@@ -354,6 +372,7 @@ class PipelinePage(QWidget):
         self.source_name.setText(clean or "未选择视频文件")
         self.source_name.setStyleSheet(f"color: {TEXT}; background: transparent;")
         self.source_name.setToolTip("由工作台的一键出片驱动")
+        self._sync_source_sub(True)
         # 外部驱动期间按钮必须一直禁用：set_state("running") 会把主按钮点亮，
         # 用户点下去会走本页自己的 start()，再起一个并发进程
         self._external = True

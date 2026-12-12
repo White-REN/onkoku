@@ -310,6 +310,9 @@ class TranslatePage(_JobPage):
 
     dialog_title = "选择日语字幕 MKV"
     dialog_filter = "MKV 视频 (*.mkv);;所有文件 (*.*)"
+    # 这页只吃日语字幕 MKV，格式说明别再写「MP4 · MOV」
+    source_formats = "MKV · 含日语字幕"
+    source_hint = "把日语字幕 MKV 拖进来，或点右侧「浏览」"
 
     def _accepts_drop(self, path) -> bool:
         # 翻译段吃的是日语字幕 MKV，拖个 mp4 进来 --translate 会报难懂的错

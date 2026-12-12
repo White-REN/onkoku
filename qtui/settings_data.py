@@ -594,8 +594,11 @@ class _DownloadJob(QObject):
 
         if ok:
             if live is not None:
-                items, _entries = _picker_items(card)
-                live.set_items(items, selected=self.index)
+                # 先给一句「下完了」，让用户看见结果，再刷新列表换成正式状态
+                if 0 <= self.index < len(live.rows):
+                    live.rows[self.index].set_done()
+
+                QTimer.singleShot(1200, lambda idx=self.index: _refresh_picker(card, live, idx))
             else:
                 config.update("translation", model=self.entry["filename"])
                 fill_models(card)
@@ -617,6 +620,16 @@ class _DownloadJob(QObject):
             live.rows[self.index].set_failed()
 
         fill_models(card)
+
+
+def _refresh_picker(card, dialog, selected: int | None = None) -> None:
+    """下载完成后把列表刷成正式状态；弹窗可能已经被用户关掉了。"""
+    if not (_alive(dialog) and dialog.isVisible()):
+        fill_models(card)
+        return
+
+    items, _entries = _picker_items(card)
+    dialog.set_items(items, selected=selected)
 
 
 def _download(card, dialog, entry: dict, index: int) -> None:
