@@ -60,6 +60,19 @@ def main() -> None:
     check("取消后 02 可重新选文件", jp.browse_button.isEnabled())
     equal("取消后首页进度", home.progress_text.text(), "0%")
 
+    # 空状态引导：没选文件给操作提示，选了给格式说明
+    equal("02 空状态提示", jp.source_sub.text(), jp.source_hint)
+    jp.set_file("demo.mkv")
+    equal("选完文件显示格式", jp.source_sub.text(), jp.source_formats)
+
+    win._begin_oneshot_pages(r"C://fake//ep02.mkv")
+    equal("外部驱动时显示格式", jp.source_sub.text(), jp.source_formats)
+    win._reset_oneshot_pages()
+    equal("取消后回到空状态提示", jp.source_sub.text(), jp.source_hint)
+
+    # 03 页只吃 MKV，格式文案不能写成 MP4
+    check("03 页格式文案只提 MKV", "MP4" not in tr.source_formats, tr.source_formats)
+
     # 8) 模型下载完成的反馈：按钮要能表达「已经下好了」，
     #    否则 4.8GB 下完只是把列表刷一遍，用户看不出成没成
     from qtui.model_picker import _PickerRow

@@ -193,7 +193,7 @@ class _PickerRow(QWidget):
         )
         self._refresh_style()
 
-    def set_done(self, text: str = "已下载完成，可以点「确定」启用") -> None:
+    def set_done(self, text: str = "已下载完成") -> None:
         """下载成功的正反馈。
 
         原来下完只是把列表刷一遍，按钮从「取消」变回「下载」——用户看不出

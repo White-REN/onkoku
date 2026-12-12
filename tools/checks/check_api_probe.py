@@ -106,6 +106,9 @@ def main() -> None:
         ok, message = probe_once("127.0.0.1:1234", "", "")
         check("缺协议被拒", not ok and "http" in message, message)
 
+        ok, message = probe_once(base, "", "")
+        check("模型名为空被拒", not ok and "模型名" in message, message)
+
         ok, message = probe_once("http://127.0.0.1:9/v1/chat/completions", "", "", timeout=2)
         check("连不上判为失败", not ok, message)
 
@@ -126,6 +129,11 @@ def main() -> None:
         done = _pump(app, lambda: card.api_probe_btn.text() == "测试连接")
         check("线程回调后按钮恢复", done, card.api_probe_btn.text())
         check("结果显示在按钮右边", "连接成功" in card.api_probe_label.text(),
+              card.api_probe_label.text())
+
+        # 改输入框要清掉上一次的结论，别让红字误导
+        card.url_edit.setText(base + "x")
+        check("改动输入后旧结果清空", card.api_probe_label.text() == "",
               card.api_probe_label.text())
 
         # 失败也要能恢复，不能卡在「测试中…」

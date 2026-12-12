@@ -34,10 +34,16 @@ def probe_once(
     if not url.startswith(("http://", "https://")):
         return False, "地址要以 http:// 或 https:// 开头"
 
+    if not (model or "").strip():
+        return False, "模型名为空，先填一个再测"
+
     payload = json.dumps({
         "model": (model or "").strip(),
         "messages": [{"role": "user", "content": PROBE_PROMPT}],
-        "max_tokens": 1,
+        # 1 个 token 会被新版推理模型（o 系列 / gpt-5）拒绝，
+        # 它们要求 max_completion_tokens 且思考预算不能这么小。给 8 更宽容，
+        # 耗时几乎没差别。
+        "max_tokens": 8,
         "stream": False,
     }).encode("utf-8")
 
@@ -61,6 +67,9 @@ def probe_once(
             detail = exc.read().decode("utf-8", "replace")[:160]
         except Exception:
             pass
+
+        if exc.code == 400 and "max_tokens" in detail:
+            return False, "接口已通，但这个模型不接受 max_tokens 参数"
 
         return False, f"HTTP {exc.code} {detail or exc.reason}"
     except urllib.error.URLError as exc:

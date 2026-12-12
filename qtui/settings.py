@@ -397,6 +397,9 @@ class _ModelCard(Card):
         api_layout.addSpacing(10)
         self.model_edit = _make_api_row("模型名", "gpt-4o-mini")
 
+        for edit in (self.url_edit, self.key_edit, self.model_edit):
+            edit.textChanged.connect(lambda _t: self._clear_probe_result())
+
         api_layout.addSpacing(8)
 
         probe_row = QHBoxLayout()
@@ -445,7 +448,20 @@ class _ModelCard(Card):
         self._api_probe = probe
         probe.start()
 
+    def _clear_probe_result(self) -> None:
+        """改了地址/密钥/模型，上一次的结论就不作数了。"""
+        self.api_probe_label.setText("")
+
     def _on_probe_done(self, ok: bool, message: str) -> None:
+        # 探测要 8 秒，期间控件可能已经随设置页销毁
+        try:
+            import shiboken6
+
+            if not shiboken6.isValid(self):
+                return
+        except Exception:
+            pass
+
         self.api_probe_btn.setText("测试连接")
         self.api_probe_btn.set_state("normal")
 

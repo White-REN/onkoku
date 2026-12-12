@@ -593,7 +593,7 @@ class _DownloadJob(QObject):
         live = target if (_alive(target) and target.isVisible()) else None
 
         if ok:
-            if live is not None:
+            if live is not None and _alive(live):
                 # 先给一句「下完了」，让用户看见结果，再刷新列表换成正式状态
                 if 0 <= self.index < len(live.rows):
                     live.rows[self.index].set_done()
