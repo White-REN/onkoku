@@ -327,11 +327,6 @@ class HomePage(QWidget):
         lbl_copy.setStyleSheet(f"color: {TEXT_3}; background: transparent;")
         footer.addWidget(lbl_copy, 1, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
 
-        lbl_engine = QLabel("LOCAL  ·  QWEN", container)
-        lbl_engine.setFont(font_mono(8))
-        lbl_engine.setStyleSheet(f"color: {TEXT_3}; background: transparent;")
-        footer.addWidget(lbl_engine, 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-
         root.addLayout(footer)
 
     def set_running(self, running: bool) -> None:
