@@ -46,9 +46,43 @@ def setup_env() -> None:
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 
+_sandbox: dict[str, Path] = {}
+
+
+def isolate_config() -> None:
+    """把配置重定向到临时文件。
+
+    **必须做**：检查会真的点设置页的按钮、改输入框，而设置页是自动落盘的。
+    不隔离的话跑一次检查就把用户的 config.json 改掉——真实踩过：
+    API 探测用例把 engine 写成 api、地址写成 127.0.0.1:9，
+    用户下一轮出片到翻译阶段直接连不上。
+    """
+    import shutil
+    import tempfile
+
+    import paths
+
+    if "dir" in _sandbox:
+        return
+
+    sandbox = Path(tempfile.mkdtemp(prefix="onkoku_cfg_"))
+    target = sandbox / "config.json"
+
+    if paths.CONFIG_FILE.exists():
+        shutil.copy2(paths.CONFIG_FILE, target)
+
+    paths.CONFIG_FILE = target
+    _sandbox["dir"] = sandbox
+
+    import atexit
+
+    atexit.register(lambda: shutil.rmtree(sandbox, ignore_errors=True))
+
+
 def bootstrap():
     """建 QApplication + 主窗口。运行期目录存在就指过去，没有也让界面起来。"""
     setup_env()
+    isolate_config()
 
     from qtui.app import create_app
 

@@ -9,6 +9,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -27,9 +29,22 @@ CHECKS = [
 ]
 
 
+def _config_digest() -> str:
+    """真实 config.json 的指纹。检查跑完必须和跑之前一致。"""
+    local = Path(os.environ.get("LOCALAPPDATA", ""))
+    config = local / "Onkoku" / "config.json"
+
+    if not config.exists():
+        return "missing"
+
+    return hashlib.sha256(config.read_bytes()).hexdigest()
+
+
 def main() -> int:
     pattern = sys.argv[1] if len(sys.argv) > 1 else ""
     selected = [c for c in CHECKS if pattern in c]
+
+    before = _config_digest()
 
     if not selected:
         print(f"没有匹配 {pattern!r} 的检查")
@@ -51,6 +66,10 @@ def main() -> int:
 
     for name, code in results:
         print(f"  {'通过' if code == 0 else '失败'}  {name}")
+
+    if _config_digest() != before:
+        print("\n[FAIL] 检查改动了真实的 config.json —— 配置隔离失效")
+        return 1
 
     if failed:
         print(f"\n{len(failed)} 个检查失败")
