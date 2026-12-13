@@ -2116,3 +2116,25 @@ github 22 端口持续超时，改走 `ssh.github.com:443`：
 
 `MEMORY.md` 里三条过时规则更新：构建不用手动移 `dist`、版本号只剩 `version.py` 一处、
 补了 443 推送与检查套件命令。另记一条：文档类任务给 Gemini 三次机会，不按格式就自己收。
+
+## 2026-12-13 mac 交接资料同步到 NAS
+
+位置：`\\800g3sff\存储空间1\temp\Onkoku-mac-handover-20261213-1838\`
+（目录形态 + 同名 zip，zip 262KB / 66 条目）
+
+包内容：
+- 流水线脚本与 `qtui/` 全部（18 个模块）、`tools/checks/`（10 个脚本）
+- `README.md`（本次同步后的版本）、`AGENTS.md`、`docs/decisions.md`、`licenses/`
+- 新增 `MAC-NOTES.md`：分三层写清「能直接用 / 必须改 / 需要自备」
+
+MAC-NOTES 里的平台差异都来自实际 grep，不是猜的：
+1. `paths.py` 三个二进制写死 `.exe`（ffmpeg / llama-server / whisper-cli）
+2. `main.py` 用 `tasklist` / `taskkill` 管 llama-server，mac 要换 pgrep/pkill
+   或改成按进程组 kill
+3. `qtui/theme.py` 字体是 Microsoft YaHei UI / Consolas
+4. `build.py` 只做 Windows（找 ISCC、打 Setup.exe）
+5. `%LOCALAPPDATA%` 取用户目录的逻辑
+6. runtime 三个二进制要 mac 版，模型文件跨平台通用可直接拷
+
+校验：zip `testzip()` 无损坏；抽查 5 个文件与仓库 sha256 一致；
+目录形态 60 个文件、qtui 18 个、checks 10 个；UTF-8 读取正常。
