@@ -94,6 +94,20 @@ def main() -> int:
             for line in tracks:
                 print("  " + line, flush=True)
 
+        if not ok:
+            # 失败时把最后几行日志打出来，光看「退出代码 1」没法排查
+            lines = [l for l in jp.log_panel.text().splitlines() if l.strip()]
+            print("--- 日志尾部 ---", flush=True)
+            for line in lines[-15:]:
+                print("  " + line, flush=True)
+
+        if not ok:
+            # 失败时把最后几行日志打出来，光看「退出代码 1」没法排查
+            lines = [l for l in home.log_panel.text().splitlines() if l.strip()]
+            print("--- 日志尾部 ---", flush=True)
+            for line in lines[-15:]:
+                print("  " + line, flush=True)
+
         # 退出码要反映真实结果，否则脚本永远"通过"
         passed[0] = bool(ok) and out.exists() and len(tracks) >= 2
         print("结论:", "通过" if passed[0] else "未通过", flush=True)

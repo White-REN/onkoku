@@ -206,7 +206,9 @@ def release_temp_dir(kind, folder, keep=False):
 
     lock = TEMP_ROOT / f"{kind}.lock"
 
-    if not keep:
+    # ONKOKU_KEEP_TEMP=1 时保留中间文件：长片排查（哪一步出的问题、
+    # 切窗口对不对）要用，正常跑不受影响
+    if not keep and not os.environ.get("ONKOKU_KEEP_TEMP"):
         # 清理只是收尾，失败了也不该把已经成功的任务判成失败
         # （实测遇到过：删 181 个临时文件时被外部策略拦下，抛的不是 OSError，
         #  结果产物都出来了却报"失败"）
