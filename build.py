@@ -139,7 +139,7 @@ def clean_dist():
         except OSError as exc:
             raise SystemExit(f"旧产物既移不走也改不了名：{DIST}\n{exc}")
 
-    _prune_backups(backup_root, keep=2)
+    _prune_backups(backup_root, keep=1)
     _prune_backups(DIST.parent, keep=0, prefix="_stale_")
 
 
