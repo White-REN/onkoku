@@ -22,7 +22,7 @@
 
 - Windows 10 / 11，64 位
 - 内存 8GB 以上（16GB 更稳）
-- 磁盘：安装约 1.5GB，加翻译模型再占 1~5.8GB
+- 磁盘：安装约 1.5GB，加翻译模型再占 3.9~8.8GB
 - 显卡可选。有独显会快很多，没有也能跑（CPU）
 
 ## 安装
@@ -67,8 +67,11 @@
 
 设置页的翻译模型下拉框里有「下载 / 更换模型…」，随时可以换。
 
-**用 API 翻译**：设置页把引擎切到 API，可以存多套配置（地址 / 密钥 / 模型），
-下拉切换、点「保存」落盘。没填模型时点开始会被拦下来提示，不会白跑前面几步。
+**用 API 翻译**：设置页把引擎切到 API，填地址 / 密钥 / 模型名三样，改完自动保存，不需要点按钮。
+
+地址填到 `/v1/chat/completions` 为止，走 OpenAI 兼容协议。旁边的「测试连接」会发一条最小请求试一下：通了显示耗时，没通直接告诉你原因（HTTP 状态码、连不上、返回的不是 JSON、模型名没填）。改任何一个输入框，上一次的测试结果会自动清掉。
+
+没填模型时点开始会被拦下来提示，不会白跑前面几步。
 
 ## 构建
 
@@ -96,7 +99,7 @@ runtime/
 
 推荐来源：
 
-- ffmpeg：[BtbN/FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds/releases) 的 `win64-lgpl` 版本（见下方「许可」说明）
+- ffmpeg：[gyan.dev](https://www.gyan.dev/ffmpeg/builds/) 的 `full_build` 版本（见下方「许可证」说明）
 - llama.cpp / whisper.cpp：各自 GitHub Releases 的 Windows x64 预编译包
 
 `build.py` 找不到 `runtime/` 时会退回 `%LOCALAPPDATA%\Onkoku\runtime`（已安装程序的运行时），也可以用 `--runtime <路径>` 指定。
@@ -116,23 +119,43 @@ models/
 ## 目录结构
 
 ```
-app.py            统一入口，正常启动 GUI，--internal-run 时执行流水线脚本
-gui.py            界面
+app.py            统一入口，正常启动界面，--internal-run 时执行流水线脚本
+version.py        版本号唯一来源，界面和安装包都从它读
 paths.py          路径解析（打包前后、自带资产、用户目录）
 models_setup.py   翻译模型的检测、下载、硬件推荐
 
 main.py           流水线调度
 transcribe.py     ffmpeg 提音频 → Silero VAD 分段 → whisper 识别
 srt_builder.py    SudachiPy 分词 → 断句 → 去重 → 生成 SRT
+bilingual.py      把日中两条字幕合成为一条双语轨
 mux.py            ffmpeg 封装 MKV
 translate.py      调本地 llama-server 或 API 翻译
 
+qtui/             Qt 界面（window / pages / pipeline / home / settings / model_picker 等）
+tools/checks/     界面状态回归检查
 build.py          一键打包
 installer/        Inno Setup 脚本
-run-dev.bat       源码启动（设好运行库路径再跑 gui.py，不用装）
+run-dev.bat       源码启动（设好运行库路径再跑 app.py，不用装）
 ```
 
 打包后的流水线脚本是以数据文件形式随包分发的，由 `app.py --internal-run <脚本>` 用 `runpy` 执行。这意味着 PyInstaller 不会分析它们的依赖，`onkoku.spec` 里用 `ast` 扫描脚本的 import 自动生成 `hiddenimports`。
+
+## 检查
+
+界面状态机的回归检查，不依赖 pytest，每个脚本自己跑自己判，失败返回非零。
+
+```bash
+python tools/checks/run_all.py            # 7 个检查，约 20 秒
+python tools/checks/run_all.py states     # 只跑名字里带 states 的
+```
+
+覆盖：四个页面能开能切、按钮启用与运行中锁定、一键出片的进度怎么拆给两页、成功 / 失败 / 取消三条收尾、拖拽接受与拒绝、API 探测、单实例锁。
+
+```bash
+python tools/checks/e2e_oneshot.py <视频>  # 真跑一次完整流水线
+```
+
+会核对产物是否存在、字幕轨数量对不对。**要 runtime 和模型就位**，跑长片比较慢（36 分钟的片子约 8 分钟）。
 
 ## 第三方组件
 
@@ -143,7 +166,7 @@ run-dev.bat       源码启动（设好运行库路径再跑 gui.py，不用装�
 | [Silero VAD](https://github.com/snakers4/silero-vad) | 语音活动检测 | MIT |
 | [llama.cpp](https://github.com/ggerganov/llama.cpp) | 本地推理 | MIT |
 | [SudachiPy](https://github.com/WorksApplications/SudachiPy) | 日语分词 | Apache-2.0 |
-| [Hunyuan-MT](https://huggingface.co/tencent/Hy-MT2-7B-GGUF) | 翻译模型 | Apache-2.0（由用户按需下载，不随本仓库分发） |
+| [Hunyuan-MT3](https://huggingface.co/tencent/Hy-MT3-7B-GGUF) | 翻译模型 | Apache-2.0（由用户按需下载，不随本仓库分发） |
 | [ffmpeg](https://ffmpeg.org/) | 音视频处理 | GPL-3.0 |
 
 **关于 ffmpeg**：安装包里带的是 `gyan.dev full_build`，属于 GPL-3.0 构建（`--enable-gpl --enable-version3`）。本项目自身也是 GPL-3.0，两者兼容，不需要换成 LGPL 版本。
@@ -165,7 +188,7 @@ GPL 要求分发二进制时能获取到对应组件的源码，各组件出处�
 | whisper.cpp | <https://github.com/ggerganov/whisper.cpp> |
 | SudachiPy / sudachidict_core | <https://github.com/WorksApplications/SudachiPy>（Apache-2.0，与 GPL-3.0 兼容） |
 
-模型文件（whisper、Hy-MT2）是数据而非代码，不受 GPL 约束，各自的许可证见上面的组件表。
+模型文件（whisper、Hy-MT3）是数据而非代码，不受 GPL 约束，各自的许可证见上面的组件表。
 
 ## 常见问题
 
@@ -175,6 +198,8 @@ GPL 要求分发二进制时能获取到对应组件的源码，各组件出处�
 
 **杀软报毒** — PyInstaller 打包的程序常被误报，加信任即可。
 
-**翻译很慢** — 先看设置页的硬件信息里后端是不是 Vulkan。显示 CPU 说明没吃到显卡；是 Vulkan 但仍然慢，多半是显存被别的程序占了（模型要 5GB 左右），关掉浏览器或换 1.8B 档。
+**翻译很慢** — 先看设置页的硬件信息里后端是不是 Vulkan。显示 CPU 说明没吃到显卡；是 Vulkan 但仍然慢，多半是显存被别的程序占了（模型要 5GB 左右），关掉浏览器，或者换推荐表里最低的 IQ2 档（约 3.9GB）。
 
 **升级后桌面图标还是旧的** — Windows 图标缓存没失效。覆盖安装时 exe 路径没变，shell 会继续用缓存里的旧图标。命令行跑一次 `ie4uinit.exe -show` 即可；1.1.0 之后的安装包在装完时会自动通知 shell 刷新，不会再有这个问题。
+
+**打开第二个窗口提示「已经在运行」** — 这是故意的。两个实例会抢同一个临时目录和 llama-server 的固定端口，第二个会直接退出。切回已经打开的那个窗口即可。
