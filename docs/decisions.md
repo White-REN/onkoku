@@ -2222,3 +2222,21 @@ prompt 里给的事实一条没进它的输出。
 发行说明最终事实逐条核过出处：提交数/文件数/增删行（git）、3000 行上限
 （qtui/widgets.py:806）、7 个检查（run_all.py）、36 分钟实测数据、
 安装包 904MB 与 SHA256。
+
+## 2026-12-14 mac 同步改走 GitHub，不再做 NAS 交接包
+
+用户提出：每次提交完，让 mac 侧 agent 直接从 GitHub 拉即可，不必再往
+`\\800g3sff\存储空间1\temp` 传包。采纳。
+
+理由：
+- 仓库公开（匿名 API 访问 200，clone 不需凭据），mac 侧 `git clone` / `git pull`
+- 包体 905MB 每版传一次纯浪费；Git 增量同步天然只传变化
+- 版本可追溯：mac 侧能 checkout 到 `v2.8.0` 这样确定的点
+
+配套改动：
+- `docs/mac-handover.md` 进仓库（原来只在 NAS 包和 %TEMP% 里，git 拉不到）。
+  内容从 `MAC-NOTES.md` 改写，开头就是 clone/checkout 命令，其余仍是
+  「能直接用 / 必须改的五处 / 需要自备 / 怎么验证」四层
+- README 目录结构加了这一行的入口
+
+以后 mac 交接 = 推代码 + 打 tag。只有用户明确要求时才生成离线包。

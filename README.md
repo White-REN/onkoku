@@ -133,6 +133,7 @@ translate.py      调本地 llama-server 或 API 翻译
 
 qtui/             Qt 界面（window / pages / pipeline / home / settings / model_picker 等）
 tools/checks/     界面状态回归检查
+docs/mac-handover.md  mac 侧适配说明（跨平台要改的五处）
 build.py          一键打包
 installer/        Inno Setup 脚本
 run-dev.bat       源码启动（设好运行库路径再跑 app.py，不用装）
