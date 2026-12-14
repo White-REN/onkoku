@@ -109,35 +109,39 @@ def check_models():
 def clean_dist():
     """把上一次的产物挪开，而不是删掉。
 
-    原来是先 rmtree、失败再改名。但实测遇到过"删不掉"不是抛异常，而是
-    进程直接被外部策略干掉（沙箱/杀软批量删除拦截），连 except 都进不去，
-    构建日志只留下一行 JSON 就中断。
+    两个坑都是实测踩出来的：
+    1. 直接 rmtree 会触发批量删除拦截，而且是被直接杀进程——连 except 都进不去
+    2. 改名偶尔报 WinError 5：刚写完的目录正被 Defender / 索引器扫描，
+       等一两秒就放开，所以要重试
 
-    改名是纯元数据操作，同卷瞬间完成，不会被拦。旧产物挪到 %TEMP%，
-    留最近 2 份供回溯，更早的用子进程尝试清理——即使子进程被拦，
-    也不会带崩构建本身。
+    备份必须放在同一个卷上（Windows 跨盘符 rename 必定 WinError 17），
+    所以放 dist/_bak，只留最近 1 份。
     """
     if not DIST.exists():
         return
 
-    # 备份必须放在同一个卷上：Windows 上 rename 跨盘符必定失败
-    # （WinError 17），一旦落到 except 分支就会在 dist/ 里堆 _stale_*。
     backup_root = DIST.parent / "_bak"
-    stamp = time.strftime("%m%d-%H%M%S")
+    backup_root.mkdir(parents=True, exist_ok=True)
+    target = backup_root / f"Onkoku-{time.strftime('%m%d-%H%M%S')}"
 
-    try:
-        backup_root.mkdir(parents=True, exist_ok=True)
-        target = backup_root / f"Onkoku-{stamp}"
-        DIST.rename(target)
-        log(f"旧产物已移到 {target}")
-    except OSError:
-        # 跨卷或目标已存在：退到同目录改名，至少不挡构建
-        stale = DIST.with_name(f"_stale_{stamp}")
+    for attempt in range(4):
         try:
-            DIST.rename(stale)
-            log(f"旧产物已改名为 {stale.name}")
+            DIST.rename(target)
+            log(f"旧产物已移到 {target}")
+            break
         except OSError as exc:
-            raise SystemExit(f"旧产物既移不走也改不了名：{DIST}\n{exc}")
+            if attempt < 3:
+                time.sleep(2)
+                continue
+
+            # 还是不行就退到同目录改名，至少别挡构建
+            stale = DIST.with_name(f"_stale_{time.strftime('%m%d-%H%M%S')}")
+
+            try:
+                DIST.rename(stale)
+                log(f"改名到 {stale.name}（{exc.strerror}）")
+            except OSError as inner:
+                raise SystemExit(f"旧产物既移不走也改不了名：{DIST}\n{inner}")
 
     _prune_backups(backup_root, keep=1)
     _prune_backups(DIST.parent, keep=0, prefix="_stale_")
