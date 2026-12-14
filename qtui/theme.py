@@ -1,6 +1,7 @@
 from PySide6.QtGui import QColor, QFont, QPalette
 from PySide6.QtWidgets import QApplication
 
+import os
 import sys
 
 # 色彩规范
@@ -40,6 +41,37 @@ RADIUS_CTRL = 6
 SIDEBAR_W = 208
 PAGE_PAD = 34
 
+# 字号缩放。
+#
+# 整套界面的字号是按 Windows 的观感定的（7~10pt 为主，8pt 用得最多），
+# 同样的 pt 值在 mac 上看起来偏小——PingFang 的 x-height 比 YaHei 小，
+# 再加上 Retina 之外的外接屏，8pt 的辅助文字几乎要凑近看。
+#
+# 所有字号都从 font_ui() / font_mono() 出去，所以系数只在这里乘一次，
+# 不用去改散在 20 个文件里的 94 处调用。
+#
+# 用 ONKOKU_FONT_SCALE 可以临时试别的档位（比如 1.1 / 1.3），不用改代码。
+def _default_font_scale() -> float:
+    raw = os.environ.get("ONKOKU_FONT_SCALE")
+
+    if raw:
+        try:
+            value = float(raw)
+            if 0.5 <= value <= 2.0:
+                return value
+        except ValueError:
+            pass
+
+    return 1.2 if sys.platform == "darwin" else 1.0
+
+
+FONT_SCALE = _default_font_scale()
+
+
+def _scaled(size: int) -> int:
+    """按系数取整。8pt 这类小字号必须往上走一档，四舍五入到 0 会缩回去。"""
+    return max(1, round(size * FONT_SCALE))
+
 # 快捷键的修饰键。mac 惯例是 Command，Qt 里对应 Meta；写 Ctrl 的话用户按的是
 # Control 键，和界面上写的不一致（而且 Control+Enter 在 mac 上没有通用含义）。
 SHORTCUT_MODIFIER = "Meta" if sys.platform == "darwin" else "Ctrl"
@@ -47,14 +79,14 @@ SHORTCUT_LABEL = "⌘" if sys.platform == "darwin" else "CTRL"
 
 
 def font_ui(size: int, bold: bool = False) -> QFont:
-    f = QFont(FONT_UI, size)
+    f = QFont(FONT_UI, _scaled(size))
     f.setBold(bold)
     f.setStyleStrategy(QFont.StyleStrategy.PreferAntialias)
     return f
 
 
 def font_mono(size: int, bold: bool = False, letter_spacing: float = 0.0) -> QFont:
-    f = QFont(FONT_MONO, size)
+    f = QFont(FONT_MONO, _scaled(size))
     f.setBold(bold)
     if letter_spacing > 0:
         f.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, letter_spacing)
