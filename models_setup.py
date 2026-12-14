@@ -78,8 +78,14 @@ BUNDLED = [
 ]
 
 
+# 设备行格式（llama-server --list-devices）：
+#   Vulkan0: NVIDIA GeForce RTX 4060 (8188 MiB, 7001 MiB free)
+#   CUDA0:   ...
+#   MTL0: Apple M1 (5461 MiB, 5460 MiB free)        ← mac / Metal
+# 少认 MTL 的话，mac 上会一直显示「未检测到可用的 GPU 后端 / 纯 CPU 模式」，
+# 而实际上 Metal 是好的——只是名字没匹配上。
 _DEVICE_RE = re.compile(
-    r"^\s*((?:Vulkan|CUDA)\d+):\s*(.+?)\s*\((\d+)\s*MiB,\s*(\d+)\s*MiB free\)"
+    r"^\s*((?:Vulkan|CUDA|MTL|Metal)\d*):\s*(.+?)\s*\((\d+)\s*MiB,\s*(\d+)\s*MiB free\)"
 )
 
 
@@ -170,10 +176,7 @@ def open_bundled_folder():
         directory.mkdir(parents=True, exist_ok=True)
     except OSError:
         return
-    try:
-        os.startfile(str(directory))
-    except (OSError, AttributeError):
-        pass
+    paths.open_path(directory)
 
 
 def bundled_dir():
@@ -218,10 +221,7 @@ def open_folder():
         directory.mkdir(parents=True, exist_ok=True)
     except OSError:
         return
-    try:
-        os.startfile(str(directory))
-    except (OSError, AttributeError):
-        pass
+    paths.open_path(directory)
 
 
 def download(item, on_progress=None, cancelled=None, chunk=256 * 1024):

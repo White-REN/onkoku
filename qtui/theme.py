@@ -1,6 +1,8 @@
 from PySide6.QtGui import QColor, QFont, QPalette
 from PySide6.QtWidgets import QApplication
 
+import sys
+
 # 色彩规范
 BG = "#0b0b0b"
 SIDEBAR = "#0d0d0d"
@@ -17,12 +19,31 @@ DANGER = "#ff6b6b"
 TRACK = "#262626"
 
 # 字体与尺寸规范
-FONT_UI = "Microsoft YaHei UI"
-FONT_MONO = "Consolas"
+#
+# 字体名必须按平台给，否则 Qt 会静默回退到系统默认字体——不报错，但行高和
+# 字宽全变，写死 px 的布局会把中文标签裁掉。实测 mac 上回退到
+# `.AppleSystemUIFont`，等宽文字（LOCAL PIPELINE / 版本号 / 快捷键提示）
+# 会变成比例字体。
+#
+# 注意：**不要用 "SF Mono"**。这台机器的 QFontDatabase 里查不到这个名字
+# （PingFang SC / Menlo / Monaco 都有），写 SF Mono 等于二次回退。Menlo 是
+# 系统自带的等宽字体，够用。
+if sys.platform == "darwin":
+    FONT_UI = "PingFang SC"
+    FONT_MONO = "Menlo"
+else:
+    FONT_UI = "Microsoft YaHei UI"
+    FONT_MONO = "Consolas"
+
 RADIUS = 10
 RADIUS_CTRL = 6
 SIDEBAR_W = 208
 PAGE_PAD = 34
+
+# 快捷键的修饰键。mac 惯例是 Command，Qt 里对应 Meta；写 Ctrl 的话用户按的是
+# Control 键，和界面上写的不一致（而且 Control+Enter 在 mac 上没有通用含义）。
+SHORTCUT_MODIFIER = "Meta" if sys.platform == "darwin" else "Ctrl"
+SHORTCUT_LABEL = "⌘" if sys.platform == "darwin" else "CTRL"
 
 
 def font_ui(size: int, bold: bool = False) -> QFont:

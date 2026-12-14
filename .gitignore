@@ -28,3 +28,6 @@ Thumbs.db
 
 # 评测缓存（识别结果、参考文本）
 eval_cache/
+
+# 交接包自带的历史包，不进仓库
+onkoku-history.bundle

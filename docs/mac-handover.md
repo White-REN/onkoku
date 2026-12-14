@@ -63,7 +63,12 @@ FONT_MONO = "Consolas"
 ```
 
 mac 上这两个字体都没有，Qt 会回退默认字体——界面不崩，但观感会变。
-换成 `PingFang SC` / `SF Mono`，或用 `QFontDatabase` 判断。
+换成 `PingFang SC` / `Menlo`，或用 `QFontDatabase` 判断。
+
+> **已实测修正（2026-12-13）**：这台机器上**没有 "SF Mono"**——`QFontDatabase`
+> 里只有 PingFang SC / Menlo / Monaco。写 `SF Mono` 会二次回退到系统比例字体，
+> 等宽标签（`JAPANESE / 02`、`PIPELINE`）失去等宽字形，`QFontInfo.exactMatch()`
+> 还是 False。用 `Menlo` 才命中。
 
 ### 4. 打包（`build.py` / `onkoku.spec`）
 

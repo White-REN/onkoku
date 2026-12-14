@@ -125,6 +125,10 @@ class JobController(QObject):
                 bufsize=1,
                 creationflags=paths.quiet_flags(),
                 env=env,
+                # 整条流水线（main.py → whisper-cli / llama-server / ffmpeg）
+                # 必须落在同一个新进程组里，取消时 kill_tree 才能一次收干净。
+                # 不加的话子进程继承 GUI 的进程组，killpg 会把界面自己杀掉。
+                **paths.detached_kwargs(),
             )
 
             self._process = process

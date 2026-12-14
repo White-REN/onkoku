@@ -12,6 +12,7 @@ import sys
 
 
 import paths
+import platform_ops
 
 ROOT = paths.RESOURCE_DIR
 
@@ -50,7 +51,7 @@ WINDOW_MAX_MS = int(os.environ.get("ONKOKU_WINDOW_MS", "12000"))
 # whisper-server：模型加载一次、常驻显存，每个窗口只做编码解码。
 # 用 whisper-cli 的话每个窗口都要重传 1.6GB 模型（实测 1.9 秒 × 1135 窗口
 # ≈ 36 分钟，占全片一半时间）。
-WHISPER_SERVER = WHISPER_EXE.with_name("whisper-server.exe")
+WHISPER_SERVER = WHISPER_EXE.with_name("whisper-server" + platform_ops.exe_suffix())
 SERVER_PORT = int(os.environ.get("ONKOKU_SERVER_PORT", "0"))
 
 # 固定端口有个坑：上一次的 server 没退干净时，新进程绑不上端口，而

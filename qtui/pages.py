@@ -10,7 +10,6 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from pathlib import Path
-import sys
 
 import paths
 from PySide6.QtWidgets import QFileDialog
@@ -231,20 +230,9 @@ class _JobPage(PipelinePage):
         return Path.home()
 
     def _on_open_folder(self) -> None:
-        import os
-        import subprocess
-
-        target = self._output_target()
-
-        try:
-            if sys.platform.startswith("win"):
-                os.startfile(str(target))
-            elif sys.platform == "darwin":
-                subprocess.Popen(["open", str(target)])
-            else:
-                subprocess.Popen(["xdg-open", str(target)])
-        except Exception:
-            subprocess.Popen(["explorer", str(target)])
+        # 平台差异（open / xdg-open / startfile）统一走 paths.open_path，
+        # 别再在这里分 sys.platform：三处各写一遍迟早会漏掉一处
+        paths.open_path(self._output_target())
 
     # 子类实现
     def start(self) -> None:

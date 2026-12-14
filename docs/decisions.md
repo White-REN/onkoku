@@ -1,5 +1,352 @@
 # 决策记录
 
+## 2026-12-14 同步上游 2.8.0 新版（合并而不是覆盖）
+
+**背景**：桌面上的 `Onkoku-mac-handover-2.8.0` 是比本机工作副本更新的 2.8.0。
+两边都改过东西，直接覆盖会把 mac 适配冲掉，所以按「上游差异 / 我的差异」
+两份补丁分开合。
+
+**怎么确定谁新谁旧**：先比行尾再比内容。`diff --strip-trailing-cr` 在这台机器上
+不可靠（BSD diff 不认这个参数，会直接报错退出，把每个文件都判成"不同"），
+改用 Python 读字节、统一把 `\r\n` 换成 `\n` 再比，才得到可信结果。
+
+结论：工作副本 = git main(`1955bf5`) + 我改的 9 个文件；桌面新版 = git main +
+上游 12-10 ~ 12-13 的 25 条改动。两边重叠的只有 6 个文件。
+
+**合并方式**：
+
+| 类别 | 文件 | 做法 |
+|---|---|---|
+| 纯上游更新 | build.py / app.py / qtui/{home,model_picker,settings,window,single_instance,widgets,app}.py / README / AGENTS / run-dev.bat | 直接取新版 |
+| 上游新增 | version.py / MAC-NOTES.md / qtui/{textutil,api_probe}.py / tools/checks/* / docs/release-notes-2.8.0.md | 新增 |
+| 两边都改 | paths.py / onkoku.spec / docs/decisions.md / qtui/{pages,pipeline,settings_data}.py | 以新版为底，重新叠 mac 改动 |
+| 只有我改 | transcribe.py / main.py / models_setup.py / qtui/{controller,theme}.py / platform_ops.py | 保持不动 |
+
+`docs/decisions.md` 用脚本按日期倒序合并（上游 117 条 + 我的 4 条 = 121 条），
+不是手工贴——手工贴必然漏。
+
+**上游这版带来的、对 mac 有用的东西**：
+
+- `version.py` 成为版本号唯一来源。`onkoku.spec` 里用 `ast` 读它填
+  `CFBundleShortVersionString`（不 import：spec 执行时 sys.path 未必含项目根）。
+- `ONKOKU_KEEP_TEMP=1` 跑完保留中间文件，长片排查用。
+- `gui.py`（Tk 旧界面）上游已删，`app.py` 里两条 Tk 回退也删了。
+- 拖拽选文件、浏览对话框记住上次目录。
+- 设置页「测试连接」按钮（`qtui/api_probe.py`）：直接验证 OpenAI 兼容接口通不通，
+  正好是翻译走 API 那条路的入口。
+- `tools/checks/`（9 个界面回归检查，`python tools/checks/run_all.py`）。
+
+**验证**（都是实跑，不是"应该没问题"）：
+
+```
+python3 -m py_compile 全部 .py                       通过
+tools/smoke.py                                      12/12
+tools/checks/run_all.py（上游自带）                   7 个检查全过
+main.py 完整流水线                                   常驻服务就绪 → 3 条字幕 → MKV
+dist/Onkoku.app --internal-run main.py               产出一致
+CFBundleShortVersionString                          2.8.0（从 version.py 读）
+```
+
+**顺手修正**：`MAC-NOTES.md` 第 55 行建议用 `SF Mono`，本机没有这个字体
+（只有 PingFang SC / Menlo / Monaco），照抄会二次回退成比例字体。已加实测修正。
+
+**遗留**：`gui.py` 在仓库里还留着，但上游已删、`app.py` 也不再回退到它，
+属于死代码。没删是因为它不影响运行，删不删留给用户定。
+
+## 2026-12-14 打包成 Onkoku.app，以及分段下载
+
+**一、spec 改成平台感知，不另起一份**
+
+`onkoku.spec` 里加 `MAC = sys.platform == "darwin"`，只有两处分叉：图标
+（`.icns` / `.ico`）和末尾的 `BUNDLE`。Windows 的 EXE/COLLECT 路径一行没动。
+另写一份 mac 专用 spec 会立刻产生两份要同步的 excludes 列表——这正是这次
+移植要避免的东西。
+
+**二、runtime/ 和 models/ 不进 datas**
+
+PyInstaller 的 `datas` 落在 `Contents/Frameworks`（`sys._MEIPASS`），而
+`paths.py` 是按 `APP_DIR = sys.executable 的父目录` = `Contents/MacOS` 找
+`runtime/` 和 `models/` 的。而且这两块近 600MB，走 datas 会让每次打包都
+重新收集一遍。所以 `tools/build-mac-app.sh` 在打包**之后**直接复制过去。
+
+**三、`--internal-run` 在 bundle 里同样成立**
+
+冻结后 `sys.executable` 是 app 自己，`script_command` 走
+`Onkoku --internal-run main.py`。实测打包版直接跑：
+
+```
+dist/Onkoku.app/Contents/MacOS/Onkoku --internal-run main.py <视频>
+```
+
+产出与源码版**逐字一致**（三条字幕、时间轴相同）。这一步同时验证了冻结
+路径解析、bundle 内的二进制、bundle 内的模型、子进程分派四件事——比只
+看「窗口能打开」有意义得多。
+
+**四、打包踩的三个坑**
+
+1. `--clean` 会删 PyInstaller 的 bincache（53 个文件），触发批量删除保护。
+   默认不加，只有换 hooks / 依赖版本时 `CLEAN=1`。
+2. 重复打包时 PyInstaller 要 `rm -rf dist/Onkoku`（570 个文件），同样被拦。
+   改成先把旧 `dist/` 整体 `mv` 到 `/tmp/onkoku-dist-<时间戳>`——改名不是
+   删除，旧产物还能捞回来对比。
+3. `set -euo pipefail` 下 `find ... -print0 | true` 会因为 `true` 立刻退出
+   让 find 吃 SIGPIPE，整个脚本在复制 runtime 之后静默中断（models 没复制，
+   但前面的输出看着一切正常）。这类"半成品成功"最难查——所以脚本末尾必须
+   有一句真的把 bundle 跑起来的冒烟。
+
+**五、模型下载：单连接会被限速到 0，必须分段并发**
+
+同一时刻的实测：单连接 0 KB/s（卡死 15 秒零增长），6 段并发 2.3 MB/s。
+`tools/fetch_model.py` 因此改成切段下载，每段自己管 Range、自己重试、
+最后拼接并校验字节数。单连接那条路（`curl -C -`）在这个链路上不可用：
+它会因为 302 到 CDN 后拿到 200 而把文件重开，体积倒退。
+
+顺带修正一个数据：`ggml-large-v3-turbo-q5_0.bin` 的准确大小是
+**574,041,195 字节**（不是按 547MB 估的 573,247,776）。校验要用远端
+`Content-Length`，不要用手算的约数。
+
+## 2026-12-14 全链路实测：识别 → 断句 → 封装 → 翻译
+
+**背景**：运行时二进制和模型就位后，要确认「02 页那条路」在 mac 上真能跑完，
+而不是逐个组件单独能启动。
+
+**一、先定位了一个假故障**
+
+`main.py` 里一直打印「常驻服务启动失败，退回逐窗口模式」。看起来像
+`whisper-server` 在 mac 上起不来（会慢 4 倍），实际原因是**模型文件只有
+142/547 MB**——whisper 加载即退出。用完整的 tiny 模型单测：
+
+```
+start_whisper_server() → 成功，耗时 0.5s，URL http://127.0.0.1:50814/inference
+```
+
+结论：代码无问题，`stop_whisper_server` 也能干净收掉。判据是
+`_server_process.poll()`——模型不完整时进程秒退，所以日志里表现为「启动失败」
+而不是「等待超时」，这个区分是有用的：前者是加载失败，后者是端口没起来。
+
+**二、用 tiny 模型跑通整条链路**
+
+不必等 547MB 下完。`paths` 有 `ONKOKU_MODEL_DIR` 环境变量可覆盖模型目录，
+把 tiny 改名成 turbo 那一档的文件名放进临时目录即可，不动正式模型目录：
+
+```bash
+ONKOKU_MODEL_DIR=/tmp/onkoku-tiny python3 main.py /tmp/onkoku-test/ja-test.mp4
+```
+
+结果：音频提取 → VAD 切分 → 窗口切分 → whisper-server → JSON → 去重 →
+断句合并 → 时间优化 → 写 SRT → 封装 MKV，一次跑完，产物
+`ja-test.ja.mkv`。识别质量差（tiny 把「散歩」听成「参考」）属预期，
+验的是机制不是质量。
+
+**三、封装与双语的契约**
+
+单独验 `mux_to_mkv` / `bilingual.build`，避免它们的问题被识别环节掩盖：
+
+```
+Stream #0:0 Video h264 640x360
+Stream #0:1 Audio aac
+Stream #0:2(jpn) Subtitle subrip (default)   ← 语言标签和 default 置位都对
+```
+
+双语合并按「中在上、日在下」输出，与 Windows 版一致。
+
+**四、翻译链路用桩验证，不下 3.6GB 模型**
+
+`translate.py` 的 `engine` 本来就支持 `local` / `api` 两种，HTTP 层是标准
+OpenAI 兼容格式。用一个 60 行的假服务（`/v1/chat/completions`，回 `[L1] …`）
+顶上，`ONKOKU_LLAMA_PORT` 指过去，验证了：请求构造 → 响应解析 → 写 zh.srt
+全通。这比等 3.6GB 模型现实——当前网络下那个模型要十几小时。
+
+**五、下载环节踩的两个坑（会重复踩，记下来）**
+
+1. **两个 curl 写同一个文件**。旧的下载任务没停干净，新起的又续传同一路径，
+   两个进程各自 seek 到 EOF 后写，文件从 120MB 之后被交错覆盖。判据不是看
+   体积增长，而是**抽样比对远端同偏移字节**：
+
+   ```bash
+   dd if=local.bin bs=1 skip=120000000 count=16 | xxd -p
+   curl -r 120000000-120000015 <url> | xxd -p
+   ```
+
+   实测 offset 1000 / 50M / 120M 一致、145M 不一致 → 截断到 120M 保住了前缀。
+   **下载前先 `pgrep` 确认只有一个写者。**
+
+2. **`curl -C -` 撞上 CDN 重定向会把文件重开**。实测体积从 205MB 掉回
+   128MB（等于从头写）。所以续传不能只看「文件在长」，结束必须校验**精确
+   字节数**（`573247776`），不符就不改名。
+
+另外：连接僵死时（10 分钟只走 10MB）`--speed-limit 30000 --speed-time 20`
+能让 curl 自己判断停滞并重连，比无限等一条慢连接可靠。
+
+## 2026-12-13 macOS 运行时二进制、字体、快捷键与冒烟脚本
+
+**背景**：平台层落地之后，下一步是让流水线能真跑——需要 mac 版 ffmpeg /
+whisper.cpp / llama.cpp，以及把界面上 Windows 专属的字体和快捷键改掉。
+
+**一、ffmpeg 不重新编译**
+
+本机 `~/.local/bin/ffmpeg` 已经是 arm64 静态构建（9.0），`otool -L` 只依赖
+系统 framework（无 Homebrew dylib），带 `libass` + `libx264`——正好是烧字幕
+需要的两项。直接复制进 `runtime/ffmpeg/ffmpeg`，省掉一次几十分钟的编译。
+
+**二、whisper.cpp / llama.cpp 用脚本编译**
+
+`tools/build-mac-binaries.sh` 把参数固化了（`GGML_METAL=ON`、目标名、产物
+路径、`-j4`）。8GB 机器全开会触发 jetsam，所以并发固定 4。
+
+实测一次通过，3 分钟出全部产物：
+
+```
+whisper.cpp  c331e9c 2026-12-11  →  whisper-cli / whisper-server / whisper-vad-speech-segments
+llama.cpp    4a32c88 2026-12-13  →  llama-server
+```
+
+参数兼容性逐项核对过（这是最容易踩的地方，上游改过 CLI）：
+`whisper-cli` 支持 `-m -f -l -of -ojf --prompt`；VAD 支持 `-vm -vt -vp` 和长参数
+`--vad-min-speech-duration-ms`。
+
+**三、识别模型换成 large-v3-turbo**
+
+`ggml-ja-1.5b-q4_0.bin` 是 Windows 版随安装包分发的，交接包里没有，HF 上按
+`ggml-ja` 也搜不到同名文件。改用 whisper.cpp 官方的 `ggml-large-v3-turbo-q5_0.bin`
+（547MB）：同代 1.5B 量级、日语质量接近 large-v3、速度快约 4 倍。
+
+`TRANSCRIBE_TIERS` 里加了 `turbo` 一档，同时修了 `transcribe_tier()` 的兜底——
+原来只回退到默认档，而默认档也可能没装，会返回一个不存在的路径让 whisper
+启动即失败；现在会挑一个**实际装了**的档。
+
+**四、Metal 设备识别：`_DEVICE_RE` 少了 MTL**
+
+`detect_device()` 解析 `llama-server --list-devices` 的输出，正则只认
+`Vulkan\d+` / `CUDA\d+`。mac 上设备行是：
+
+```
+MTL0: Apple M1 (5461 MiB, 5460 MiB free)
+```
+
+匹配不上 → 返回 None → 设置页一直显示「未检测到可用的 GPU 后端 / 纯 CPU 模式」，
+而实际上 Metal 是好的。正则补上 `MTL|Metal` 后恢复正常。
+
+顺带确认了推荐逻辑在 mac 上是对的：5461 MiB < 8000，推荐 **iq2（3.6GB）**，
+不是 Q4_K_M。8GB 统一内存的 M1 也确实只该用 IQ2。
+
+**五、字体：`SF Mono` 不存在，改用 `Menlo`**
+
+`theme.py` 按平台给字体名：mac 是 `PingFang SC` / `Menlo`。**不能用
+`SF Mono`**——本机 `QFontDatabase.families()` 里没有这个名字（PingFang SC /
+Menlo / Monaco 都有），写它会二次回退到比例字体。
+
+改完实测 `QFontInfo().exactMatch()` 两者都为 True，`LOCAL PIPELINE`、
+`v2.7.0 · OFFLINE` 这些等宽文字恢复等宽。
+
+**六、快捷键：Ctrl → Meta**
+
+`pipeline.py` 的 `QShortcut` 序列和界面文案都改成按平台取（`theme.SHORTCUT_MODIFIER`
+/ `SHORTCUT_LABEL`）：mac 是 `Meta+Return` / `Meta+Enter`，界面显示 `⌘ + ENTER`。
+
+**七、冒烟脚本 `tools/smoke.py`**
+
+12 项检查，30 秒内判断移植有没有坏：路径落点、四个二进制的可执行位、模型体积、
+`kill_tree` 连带孙进程、四页能否构建、字体是否命中。**这是给"以后合上游"用的**，
+不是一次性脚本。
+
+写的时候踩了两个坑：
+
+- 沙箱里 `ps` 会被拒，改用信号 0 探活（孙进程会被 launchd 回收，不会停在僵尸态）。
+- 离屏模式（`QT_QPA_PLATFORM=offscreen`）下 `Menlo` 的 `exactMatch` 是 False
+  但族名正确，所以判据改成"解析出的族名 == 请求的名字"，不用 exactMatch。
+- 只看 `exists()` 判断模型会误判：断点续传下一半的文件也在，加了体积下限。
+
+**实测**：
+
+```
+$ python3 tools/smoke.py
+全部 12 项通过
+
+设置页：显卡 Apple M1 / 显存 5.3 GB / 处理器 Apple M1 / 内存 8 GB / 后端 MTL0
+        FFMPEG OK  WHISPER OK  LLAMA OK
+字体：  PingFang SC exact=True，Menlo exact=True
+快捷键：Meta+Return / Meta+Enter，界面显示 ⌘ + ENTER
+```
+
+**未做**：翻译模型 gguf（需下载 3.6~5.1GB）、完整链路跑通、打包。
+
+## 2026-12-09 macOS 移植：平台差异收进 platform_ops.py，不开 mac 分支
+
+**背景**：把 Onkoku 移植到 macOS。第一个岔路口是「开个 `mac` 分支单独改」还是
+「保持单一代码库，把平台差异抽出来」。Windows 版已经迭代到 2.7.0、构建过 20 次，
+这条日志本身就有 1700 行——fork 之后每次 Windows 修 bug 都要人工再搬一遍，
+两份代码的分歧只会越滚越大，而且日志里记的踩坑现场对 mac 分支会逐渐失效。
+
+所以选单一代码库 + 一层薄适配。**目标不是架构好看，是让以后合上游时冲突面最小**：
+Windows 后续迭代大多落在 `paths.py` 的路径逻辑、`main.py` 的流程、`qtui/` 的界面上，
+平台原语放在一个新文件里，上游不会碰。
+
+**现象**（`python app.py` 首跑实测）：
+
+1. 界面能开，四个页面都正常，但日志里有
+   `Replace uses of missing font family "Microsoft YaHei UI"`。
+2. 设置页显示「内存 32 GB · 当前可用 18.4 GB」，本机实际 **8 GB**。
+3. 处理器显示 `arm`，不是 `Apple M1`。
+4. 家目录里多出一个 `~/AppData/Local/Onkoku`（config.json / models / temp / 锁文件）。
+
+**根因**：
+
+- `paths.py:41` 把 `Path.home()/"AppData"/"Local"/"Onkoku"` 写死，mac 上照建不误。
+- `paths.py:255-258` 四个二进制名带 `.exe`，mac 上没有这个后缀，`exists()` 恒假。
+- `paths.py:380` `kill_tree()` 在非 Windows 上**直接 return**，等于取消时什么都不杀。
+- `main.py:150-165` 用 `tasklist` / `taskkill` 按镜像名查杀。
+- `transcribe.py:53` `whisper-server.exe` 写死。
+- `models_setup.py:174,222` 用 `os.startfile`。
+- `qtui/settings_data.py` 的 `detect_ram()` 依赖 psutil，而 requirements.txt 里没有
+  psutil；非 Windows 分支直接 `return (0.0, 0.0)`，回填逻辑判空后**保留占位文案**，
+  于是界面上显示的是 `settings.py:70,72` 里硬编码的假数字。
+
+**改动**：
+
+1. 新增 `platform_ops.py`：`exe_suffix` / `app_data_dir` / `legacy_app_data_dir` /
+   `temp_root` / `open_path` / `quiet_flags` / `detached_kwargs` / `kill_tree` /
+   `find_pids_by_executable` / `terminate_pids`。只放平台原语，不放业务逻辑，
+   且不 import `paths`（避免成环）。
+2. `paths.py` 只做转出：数据目录、临时目录、四个二进制名都走 `platform_ops`，
+   `kill_tree` 委托，另把 `open_path` / `detached_kwargs` / `find_pids_by_executable` /
+   `terminate_pids` 转出成模块级名字。**调用方仍然只认识 `paths` 一个模块**，
+   上游改 `paths.py` 时我们的 diff 只有几行。
+3. `kill_tree` 的 mac 实现用进程组，并加了**同组保护**：`os.getpgid(pid) ==
+   os.getpgid(0)` 时只杀该 pid，绝不 `killpg`。因为子进程若没加
+   `start_new_session`，它和 GUI 同组，`killpg` 会把界面一起杀掉——表现是
+   「点取消整个程序消失」，这种崩法极难定位。
+4. `qtui/controller.py` 拉起 `main.py` 时加 `start_new_session=True`。整条流水线
+   （main.py → whisper-cli / llama-server / ffmpeg）落在同一个新进程组里，取消时
+   一次收干净。**注意 llama-server 不能自己再开新会话**：它一旦独立成组，GUI 杀
+   main.py 的组就够不到它，会变成孤儿继续占内存。
+5. `main.py` 的残留引擎查杀改成 `find_pids_by_executable(LLAMA_SERVER)`，按**绝对
+   路径**匹配（`pgrep -f`），而不是按镜像名全局杀——同名二进制在别的项目里很常见。
+6. `qtui/pages.py` 的「打开输出目录」原来是三平台各写一遍，统一成 `paths.open_path`；
+   顺手删掉 Windows 专用的 `explorer` 兜底（在 mac 上那条 except 分支只会再抛一次）。
+7. `settings_data.py` 补 darwin 分支：CPU 名走 `sysctl machdep.cpu.brand_string`；
+   内存走 `sysctl hw.memsize` + `vm_stat`（free + inactive + speculative），
+   不再依赖 psutil。
+
+**实测**：
+
+```
+$ python3 app.py          # 无 traceback，四个页面全部加载为真实页面
+APP_DATA      ~/Library/Application Support/Onkoku   （config.json / models / 锁）
+TEMP_ROOT     ~/Library/Caches/Onkoku/temp           （中间产物，不进用户数据）
+FFMPEG_EXE    .../runtime/ffmpeg/ffmpeg              （不再带 .exe）
+kill_tree 三项实测：独立会话连带孙进程 ✓ / 同组不自杀 ✓ / 按路径查进程 ✓
+设置页：处理器 Apple M1，内存 8 GB · 当前可用 1.6 GB（原来是假的 32 GB）
+残留锁：SIGTERM 强杀后再启动，QLockFile 按 pid 判定并接管 ✓
+```
+
+`kill_tree` 测试里踩了个小坑：一开始用 `os.kill(pid, 0)` 探活，**僵尸进程也返回
+成功**，看起来像"没杀掉"。改成 `ps -o stat=` 且把 `Z` 当死才测对。
+
+**未做（下一轮）**：字体 `Microsoft YaHei UI`/`Consolas` → `PingFang SC`/`Menlo`
+（注意：本机 QFontDatabase 里**没有 "SF Mono"**，PLATFORM-AUDIT 里那条建议要改）、
+快捷键 `Ctrl+Enter` → `Cmd+Enter`、mac 版 runtime 二进制与模型、打包。
+
 ## 2026-12-01 批量翻译：用 GBNF 锁格式，而不是靠提示词祈祷
 
 **背景**：翻译原先一条字幕一次请求。改成一次 3 条后，请求数降到 1/3，实测

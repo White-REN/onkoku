@@ -18,6 +18,8 @@ from qtui.theme import (
     ACCENT,
     BG,
     PAGE_PAD,
+    SHORTCUT_LABEL,
+    SHORTCUT_MODIFIER,
     TEXT,
     TEXT_2,
     TEXT_3,
@@ -210,7 +212,7 @@ class PipelinePage(QWidget):
         action_row.setContentsMargins(0, 0, 0, 0)
         action_row.setSpacing(8)
 
-        lbl_shortcut = QLabel("CTRL + ENTER", container)
+        lbl_shortcut = QLabel(f"{SHORTCUT_LABEL} + ENTER", container)
         lbl_shortcut.setFont(font_mono(8))
         lbl_shortcut.setStyleSheet(f"color: {TEXT_3}; background: transparent;")
         action_row.addWidget(lbl_shortcut, 0, Qt.AlignmentFlag.AlignVCenter)
@@ -241,8 +243,12 @@ class PipelinePage(QWidget):
         root.addStretch(1)
 
         # 主键盘回车是 Return，小键盘回车是 Enter，两个都要绑，
-        # 否则界面上写着 CTRL + ENTER，用小键盘的人按了没反应
-        for sequence in ("Ctrl+Return", "Ctrl+Enter"):
+        # 否则界面上写着快捷键、用小键盘的人按了没反应。
+        # 修饰键按平台取（mac 是 Command / Meta，Windows 是 Ctrl）。
+        for sequence in (
+            f"{SHORTCUT_MODIFIER}+Return",
+            f"{SHORTCUT_MODIFIER}+Enter",
+        ):
             shortcut = QShortcut(QKeySequence(sequence), self)
             shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
             shortcut.activated.connect(self._on_shortcut_start)

@@ -9,6 +9,7 @@
 
 import ast
 import os
+import sys
 from pathlib import Path
 
 from PyInstaller.utils.hooks import (
@@ -18,6 +19,29 @@ from PyInstaller.utils.hooks import (
 
 
 CONSOLE = os.environ.get("ST_CONSOLE", "0") == "1"
+
+# mac 只认 .icns，Windows 只认 .ico。两个图标都由 installer/app.ico 派生，
+# 见 tools/build-mac-app.sh 里的生成步骤。
+MAC = sys.platform == "darwin"
+
+ICON = "installer/Onkoku.icns" if MAC else "installer/app.ico"
+
+# 版本号唯一来源是 version.py。这里用 ast 读，不 import：spec 执行时
+# sys.path 未必含项目根目录，import 会在某些环境下失败。
+def _read_version():
+    try:
+        tree = ast.parse(Path("version.py").read_text(encoding="utf-8-sig"))
+        for node in tree.body:
+            if isinstance(node, ast.Assign):
+                for target in node.targets:
+                    if getattr(target, "id", "") == "APP_VERSION":
+                        return str(ast.literal_eval(node.value))
+    except Exception:
+        pass
+    return os.environ.get("ONKOKU_VERSION", "0.0.0")
+
+
+APP_VERSION = _read_version()
 
 PIPELINE = [
     "main.py",
@@ -119,9 +143,9 @@ exe = EXE(
     # 子进程崩了不要再弹一个 PyInstaller 的 traceback 窗口——它会把堆栈写到
     # stderr，被父进程捕获后显示在界面日志区，用户只需要看一句人话。
     disable_windowed_traceback=True,
-    # 直接用多尺寸 .ico，别让 PyInstaller 在打包时拿 PIL 现转 png——
+    # 直接用多尺寸图标，别让 PyInstaller 在打包时拿 PIL 现转 png——
     # 那样小尺寸是临时插值出来的，且 PIL 本来就在 excludes 里。
-    icon="installer/app.ico",
+    icon=ICON,
 )
 
 coll = COLLECT(
@@ -133,3 +157,25 @@ coll = COLLECT(
     upx_exclude=[],
     name="Onkoku",
 )
+
+# mac 要的是 .app bundle，不是一个裸目录。BUNDLE 把 COLLECT 包成
+# Onkoku.app/Contents/{MacOS,Frameworks,Resources}。
+# 注意 paths.py 的 APP_DIR 取 sys.executable 的父目录，在 bundle 里就是
+# Contents/MacOS —— 所以 runtime/ 和 models/ 必须铺到 Contents/MacOS 下面，
+# 由 tools/build-mac-app.sh 在打包后复制，不能放进 datas。
+if MAC:
+    app = BUNDLE(
+        coll,
+        name="Onkoku.app",
+        icon=ICON,
+        bundle_identifier="com.onkoku.subtitle",
+        info_plist={
+            "CFBundleName": "Onkoku",
+            "CFBundleDisplayName": "Onkoku",
+            "CFBundleShortVersionString": APP_VERSION,
+            "NSHighResolutionCapable": True,
+            "LSMinimumSystemVersion": "12.0",
+            # 只处理用户显式拖进来的文件，不需要任何系统权限
+            "NSRequiresAquaSystemAppearance": False,
+        },
+    )

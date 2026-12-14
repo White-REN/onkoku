@@ -61,7 +61,26 @@ class HardwareProbe(QObject):
 
 
 def detect_cpu_name() -> str:
-    """处理器名。注册表里的 ProcessorNameString 比 platform.processor() 完整。"""
+    """处理器名。
+
+    Windows 读注册表里的 ProcessorNameString，比 platform.processor() 完整；
+    mac 上 platform.processor() 只返回 "arm" / "i386"，得问 sysctl。
+    """
+    import sys
+
+    if sys.platform == "darwin":
+        try:
+            import subprocess
+
+            name = subprocess.run(
+                ["sysctl", "-n", "machdep.cpu.brand_string"],
+                capture_output=True, text=True, timeout=5,
+            ).stdout.strip()
+            if name:
+                return name
+        except Exception:
+            pass
+
     try:
         import winreg
 
@@ -76,6 +95,48 @@ def detect_cpu_name() -> str:
         return platform.processor() or "未知处理器"
 
 
+def _darwin_ram() -> tuple[float, float]:
+    """(总内存 GB, 可用 GB)。
+
+    mac 上没有 psutil 也要能给出真数：总内存问 sysctl，可用内存从 vm_stat 里
+    把 free + inactive + speculative 加起来——这三类页是可以立刻被复用的，
+    和活动监视器里「已使用/可用」的口径接近。
+    """
+    import re
+    import subprocess
+
+    def _sysctl(key: str) -> int:
+        out = subprocess.run(
+            ["sysctl", "-n", key], capture_output=True, text=True, timeout=5,
+        ).stdout.strip()
+        return int(out or 0)
+
+    total = _sysctl("hw.memsize")
+    page = _sysctl("hw.pagesize") or 4096
+
+    vm = subprocess.run(
+        ["vm_stat"], capture_output=True, text=True, timeout=5,
+    ).stdout
+
+    counts = {}
+
+    for line in vm.splitlines():
+        if ":" not in line:
+            continue
+        key, _, value = line.partition(":")
+        match = re.search(r"(\d+)", value)
+        if match:
+            counts[key.strip()] = int(match.group(1))
+
+    free = (
+        counts.get("Pages free", 0)
+        + counts.get("Pages inactive", 0)
+        + counts.get("Pages speculative", 0)
+    )
+
+    return total / 1024 ** 3, (free * page) / 1024 ** 3
+
+
 def detect_ram() -> tuple[float, float]:
     """(总内存 GB, 可用 GB)。psutil 缺失时用 GlobalMemoryStatusEx 兜底。"""
     try:
@@ -87,6 +148,12 @@ def detect_ram() -> tuple[float, float]:
         pass
 
     import sys
+
+    if sys.platform == "darwin":
+        try:
+            return _darwin_ram()
+        except Exception:
+            return 0.0, 0.0
 
     if sys.platform != "win32":
         return 0.0, 0.0

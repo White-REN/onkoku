@@ -2,11 +2,12 @@
 
 同一套代码要同时满足两种运行方式：
 
-1. 源码运行：``python gui.py`` / ``python app.py``，脚本是磁盘上的 .py 文件。
+1. 源码运行：``python app.py``，脚本是磁盘上的 .py 文件。
 2. 打包运行：PyInstaller 产出的 exe，脚本以数据文件形式随包分发。
 
 两者的区别只有「只读资源在哪」和「怎么拉起子进程」，其余路径一律指向
-``%LOCALAPPDATA%\\Onkoku``，保证装到 Program Files 之后仍然可写。
+平台的可写数据目录（Windows 是 ``%LOCALAPPDATA%\\Onkoku``，mac 是
+``~/Library/Application Support/Onkoku``），保证装到只读目录之后仍然可写。
 """
 
 import ctypes
@@ -17,6 +18,8 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+
+import platform_ops
 
 
 FROZEN = getattr(sys, "frozen", False)
@@ -38,10 +41,12 @@ else:
 # 可写数据目录
 # ------------------------------------------------------------
 
-APP_DATA = Path.home() / "AppData" / "Local" / "Onkoku"
+# 具体落在哪个目录由平台决定（Windows 是 %LOCALAPPDATA%，mac 是
+# ~/Library/Application Support），见 platform_ops.app_data_dir
+APP_DATA = platform_ops.app_data_dir()
 
 # 1.2.0 之前叫 Subtitle Tool，用户数据（含 4.6GB 翻译模型）都在这个目录下
-LEGACY_APP_DATA = Path.home() / "AppData" / "Local" / "SubtitleTool"
+LEGACY_APP_DATA = platform_ops.legacy_app_data_dir()
 
 # 运行库（ffmpeg / llama / whisper）随安装包分发，优先用程序目录里的；
 # 开发环境下程序目录没有 runtime/，自动回落到 %LOCALAPPDATA%。
@@ -75,7 +80,7 @@ else:
 # 翻译模型体积太大，不打进安装包，首次启动时下载到这里
 USER_MODEL_DIR = APP_DATA / "models"
 
-TEMP_ROOT = APP_DATA / "temp"
+TEMP_ROOT = platform_ops.temp_root()
 
 # transcribe.py / translate.py 是独立进程，认领到的目录靠环境变量传下去，
 # 否则它们会照旧写默认的 temp/shared，和主进程对不上。
@@ -259,10 +264,13 @@ def sweep_stale_temp(days=2):
 ASSETS_DIR = RESOURCE_DIR / "assets"
 LOGO_PATH = ASSETS_DIR / "logo.png"
 
-FFMPEG_EXE = FFMPEG_DIR / "ffmpeg.exe"
-LLAMA_EXE = LLAMA_DIR / "llama-server.exe"
-WHISPER_EXE = WHISPER_DIR / "whisper-cli.exe"
-WHISPER_VAD_EXE = WHISPER_DIR / "whisper-vad-speech-segments.exe"
+# 二进制名按平台取：Windows 带 .exe，mac / Linux 不带
+_SUFFIX = platform_ops.exe_suffix()
+
+FFMPEG_EXE = FFMPEG_DIR / f"ffmpeg{_SUFFIX}"
+LLAMA_EXE = LLAMA_DIR / f"llama-server{_SUFFIX}"
+WHISPER_EXE = WHISPER_DIR / f"whisper-cli{_SUFFIX}"
+WHISPER_VAD_EXE = WHISPER_DIR / f"whisper-vad-speech-segments{_SUFFIX}"
 
 VAD_MODEL = BUNDLED_MODEL_DIR / "ggml-silero-v6.2.0.bin"
 
@@ -275,15 +283,25 @@ TRANSCRIBE_TIERS = {
         "label": "标准",
         "note": "1.5B 日语特化 · q4_0 量化",
     },
+    # macOS 移植补的一档。上面那个日语特化模型是 Windows 版随安装包分发的，
+    # 交接包里没有、公开渠道也找不到同名文件（HF 上按 ggml-ja 搜不到）。
+    # 先用 whisper.cpp 官方的 large-v3-turbo（同代 1.5B 量级、q5_0 量化）顶上：
+    # 日语质量与 large-v3 接近，速度快约 4 倍，547MB 对 8GB 机器也友好。
+    # 拿到原模型后丢回 models/ 即可，选档逻辑会优先用它。
+    "turbo": {
+        "file": "ggml-large-v3-turbo-q5_0.bin",
+        "label": "高速",
+        "note": "large-v3-turbo · q5_0",
+    },
 }
-
-WHISPER_MODEL = BUNDLED_MODEL_DIR / TRANSCRIBE_TIERS["standard"]["file"]
 
 DEFAULT_TRANSCRIBE_TIER = "standard"
 
+WHISPER_MODEL = BUNDLED_MODEL_DIR / TRANSCRIBE_TIERS[DEFAULT_TRANSCRIBE_TIER]["file"]
+
 
 def transcribe_tier():
-    """读配置里的档位。缺失或配置里那个档位的模型没装，都退回默认档。"""
+    """读配置里的档位。缺失或那个档位的模型没装，就挑一个装了的。"""
 
     tier = DEFAULT_TRANSCRIBE_TIER
 
@@ -295,10 +313,17 @@ def transcribe_tier():
     except (OSError, ValueError):
         pass
 
-    if not transcribe_model(tier).exists():
-        return DEFAULT_TRANSCRIBE_TIER
+    if transcribe_model(tier).exists():
+        return tier
 
-    return tier
+    # 原来这里直接 return 默认档，但默认档也可能没装（mac 上就没有那个
+    # 日语特化模型），返回一个不存在的路径会让 whisper 启动即失败。
+    # 退而求其次：默认档 → 其余任何一档装了就用。
+    for key in (DEFAULT_TRANSCRIBE_TIER, *TRANSCRIBE_TIERS):
+        if transcribe_model(key).exists():
+            return key
+
+    return DEFAULT_TRANSCRIBE_TIER
 
 
 def transcribe_model(tier=None):
@@ -374,35 +399,30 @@ def script_path(script):
 # CREATE_NO_WINDOW：0x08000000。打包后的 GUI 本身没有控制台，任何控制台子进程
 # （python 脚本、ffmpeg、whisper-cli、llama-server）被拉起时 Windows 都会新建
 # 一个黑窗口。必须显式关掉，否则整条流水线会一路弹终端。
-CREATE_NO_WINDOW = 0x08000000
+CREATE_NO_WINDOW = platform_ops.CREATE_NO_WINDOW
 
 
 def quiet_flags():
     """给 subprocess 用的 creationflags，Windows 上禁止弹控制台窗口。"""
-    if os.name != "nt":
-        return 0
-    return getattr(subprocess, "CREATE_NO_WINDOW", CREATE_NO_WINDOW)
+    return platform_ops.quiet_flags()
 
 
 def kill_tree(pid):
-    """连子进程一起杀掉。
+    """连子进程一起杀掉。实现见 platform_ops.kill_tree。
 
-    llama-server / whisper-cli / ffmpeg 都是 main.py 的孙进程。只 terminate
-    父进程的话它们会变成孤儿：翻译引擎不退出，4.6GB 模型就一直占着显存，
-    下次启动要么抢不到显存要么撞端口。taskkill /T 按进程树收，Windows 上
-    这是最省事也最可靠的办法。
+    这里只做转出：Windows 走 taskkill /T，mac / Linux 走进程组。调用方不用
+    关心区别，但**被拉的子进程必须用 detached_kwargs() 启动**，否则 mac 上
+    进程组是 GUI 自己的，killpg 会连界面一起杀。
     """
-    if not pid or os.name != "nt":
-        return
+    platform_ops.kill_tree(pid)
 
-    try:
-        subprocess.run(
-            ["taskkill", "/F", "/T", "/PID", str(pid)],
-            capture_output=True,
-            creationflags=quiet_flags(),
-        )
-    except OSError:
-        pass
+
+# 平台原语统一从 paths 转出，调用方（main / transcribe / models_setup / qtui）
+# 只需要认识 paths 一个模块，移植时改动面最小。
+open_path = platform_ops.open_path
+detached_kwargs = platform_ops.detached_kwargs
+find_pids_by_executable = platform_ops.find_pids_by_executable
+terminate_pids = platform_ops.terminate_pids
 
 
 def script_command(script, *args):

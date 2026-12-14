@@ -145,24 +145,20 @@ def _kill_stray_servers():
 
     残留的 llama-server 会占着显存，新实例装不下就只能少卸载几层到 GPU，
     速度掉到 CPU 水平（实测差 5 倍），而且**不会报错**，看起来像是「今天慢」。
+
+    按**自己那个二进制的绝对路径**找进程，而不是按镜像名全局杀：同名二进制
+    在别的项目里很常见，按名字杀会误伤。查杀实现见 platform_ops。
     """
 
     try:
-        listing = subprocess.run(
-            ["tasklist", "/FI", "IMAGENAME eq llama-server.exe", "/NH"],
-            capture_output=True, text=True, errors="replace",
-            creationflags=paths.quiet_flags(),
-        )
+        pids = paths.find_pids_by_executable(LLAMA_SERVER)
 
-        if "llama-server.exe" not in (listing.stdout or ""):
+        if not pids:
             return False
 
         print("发现残留的翻译引擎，先清掉（它会占着显存）")
 
-        subprocess.run(
-            ["taskkill", "/F", "/IM", "llama-server.exe"],
-            capture_output=True, creationflags=paths.quiet_flags(),
-        )
+        paths.terminate_pids(pids)
 
         import time
 
