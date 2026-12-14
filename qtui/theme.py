@@ -62,7 +62,7 @@ def _default_font_scale() -> float:
         except ValueError:
             pass
 
-    return 1.2 if sys.platform == "darwin" else 1.0
+    return 1.3 if sys.platform == "darwin" else 1.0
 
 
 FONT_SCALE = _default_font_scale()
