@@ -1,5 +1,51 @@
 # 决策记录
 
+## 2026-12-14 同步方式改成 git：从 GitHub 拉，不再等交接包
+
+**背景**：交接包是快照——看不出改了什么，也没法三方合并。上一轮为了同步
+一次 2.8.0 的新版，得靠行尾归一化 + 逐文件比对来分辨「上游改的」和「我改的」，
+这个成本每次更新都要再付一遍。
+
+仓库是公开的（`https://github.com/White-REN/onkoku`，匿名可克隆），所以直接
+建仓库，把 mac 适配做成一个真实提交。
+
+**怎么接上去的**（关键是别把工作区冲掉）：
+
+```bash
+git init
+git remote add origin https://github.com/White-REN/onkoku.git
+git fetch --depth 1 origin main
+git update-ref refs/heads/mac FETCH_HEAD     # mac 分支指向上游提交
+git symbolic-ref HEAD refs/heads/mac
+git reset --mixed                            # 索引对齐上游，工作区一个字节不动
+git add -A && git commit                     # 这一提交 = 纯 mac 改动
+```
+
+这样 `44bc435` 的父提交就是当时的 `58f70a8`，diff 干净到可以直接读。
+之后 `git fetch --unshallow` 补全 191 个提交的历史，合并才有共同祖先。
+
+**行尾**：仓库存 LF，工作区是 CRLF（Windows 项目）。不设 `core.autocrlf`
+的话 76 个文件全显示「已修改」，`git status` 直接失效。设成 `true` 后
+（提交归一化成 LF，检出转回 CRLF）工作区不用改，差异只剩真实的。
+
+**顺手清掉的东西**（都是同步到仓库版之后才发现的）：
+
+- `gui.py`（4674 行，Tk 旧界面）——上游已删，`app.py` 也不再回退到它。删。
+- `MAC-NOTES.md`——被 `docs/mac-handover.md` 取代，内容重复。删，但把里面
+  那条「SF Mono」的实测修正挪进了新文档。
+- `installer/onkoku.iss`、`assets/logo.png`、`docs/screenshot-*.png`、
+  `installer/app.ico`——仓库里的比交接包里的新，还原成仓库版。
+
+**以后怎么同步**：
+
+```bash
+tools/sync-upstream.sh            # 拉取 + 合并 + 跑验证
+tools/sync-upstream.sh --dry-run  # 只看上游改了什么
+```
+
+脚本会额外标出「上游这次有没有碰 mac 适配的 10 个文件」——碰了才需要人看，
+没碰就是纯合并。合并后自动跑 py_compile + smoke + 上游的 7 个界面检查。
+
 ## 2026-12-14 同步上游 2.8.0 新版（合并而不是覆盖）
 
 **背景**：桌面上的 `Onkoku-mac-handover-2.8.0` 是比本机工作副本更新的 2.8.0。
