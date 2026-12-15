@@ -1,5 +1,28 @@
 # 决策记录
 
+## 2026-12-15 运行时二进制必须带 dylib（检测不到后端的根因）
+
+**现象**：设置页显示「未检测到可用的 GPU 后端」，显存/显卡一片空白。
+
+**根因**：`build-mac-binaries.sh` 只拷了可执行文件，没拷它依赖的 dylib。
+这些二进制是 `@rpath` 链接的，CMake 写进 rpath 的是构建目录
+`/tmp/onkoku-build/.../build/bin`。之前能跑是因为构建目录还在；系统把
+`/tmp` 清掉之后，`llama-server --list-devices` 直接 `Library not loaded`，
+`detect_device()` 返回 None，页面就显示「未检测到」。whisper 那三个二进制
+也一样依赖 dylib，只是之前没暴露。
+
+**修法**（`tools/build-mac-binaries.sh`）：
+- 把 build/bin 下 `*.dylib*`（含符号链接，`cp -a`）一起拷进 `runtime/`
+- 给每个可执行文件 `install_name_tool -add_rpath @executable_path`，
+  让它在自己所在目录找库
+- 改过 rpath 必须 `codesign --force --sign -` 重签，否则 arm64 拒绝执行
+
+**验证**：把 `/tmp/onkoku-build` 挪走后，runtime 里的四个二进制仍能跑，
+`llama-server --list-devices` 返回 `MTL0: Apple M1`；runtime 体积 52M → 88M。
+
+**教训**：`runtime/` 是 `.gitignore` 的，dylib 不在仓库里——换机器重新编时
+一定要用修好的脚本，别只拷可执行文件。
+
 ## 2026-12-14 同步方式改成 git：从 GitHub 拉，不再等交接包
 
 **背景**：交接包是快照——看不出改了什么，也没法三方合并。上一轮为了同步

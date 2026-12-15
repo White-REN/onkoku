@@ -95,6 +95,42 @@ find_and_copy whisper-server                 "$ROOT/runtime/whisper" "$WHISPER_S
 find_and_copy whisper-vad-speech-segments    "$ROOT/runtime/whisper" "$WHISPER_SRC/build"
 find_and_copy llama-server                   "$ROOT/runtime/llama"   "$LLAMA_SRC/build"
 
+# 动态库必须跟着可执行文件走。
+#
+# 这些二进制是 @rpath 链接的，CMake 写进 rpath 的是构建目录（/tmp/onkoku-build/...）。
+# 只拷可执行文件的话，构建目录一旦被系统回收（/tmp 会被清），运行时就会
+# 「Library not loaded」起不来——表现是设置页检测不到 GPU 后端、翻译/识别全挂。
+# 所以把 build/bin 下的 *.dylib*（含符号链接）一起拷过去，并把 rpath 指到
+# @executable_path，让它们在自己所在目录找库。
+collect_dylibs() {
+    local dest="$1" build="$2"
+    find "$build" \( -name "*.dylib" -o -name "*.dylib.*" \) -print0 |
+        while IFS= read -r -d '' f; do
+            cp -a "$f" "$dest/" 2>/dev/null || true
+        done
+}
+
+fix_rpath() {
+    local exe="$1"
+    if ! otool -l "$exe" 2>/dev/null | grep -q "@executable_path"; then
+        install_name_tool -add_rpath "@executable_path" "$exe" 2>/dev/null || true
+    fi
+    # 改了 rpath 就必须重新签名，否则 arm64 上直接被系统拒绝执行
+    codesign --force --sign - "$exe" >/dev/null 2>&1 || true
+}
+
+log "收动态库并修正 rpath"
+collect_dylibs "$ROOT/runtime/whisper" "$WHISPER_SRC/build"
+collect_dylibs "$ROOT/runtime/llama"   "$LLAMA_SRC/build"
+for exe in "$ROOT/runtime/whisper/whisper-cli" \
+           "$ROOT/runtime/whisper/whisper-server" \
+           "$ROOT/runtime/whisper/whisper-vad-speech-segments" \
+           "$ROOT/runtime/llama/llama-server"; do
+    fix_rpath "$exe"
+done
+echo "  whisper/: $(ls "$ROOT/runtime/whisper"/*.dylib 2>/dev/null | wc -l | tr -d ' ') 个 dylib"
+echo "  llama/:   $(ls "$ROOT/runtime/llama"/*.dylib 2>/dev/null | wc -l | tr -d ' ') 个 dylib"
+
 log "完成。自检："
 "$ROOT/runtime/whisper/whisper-cli" --help 2>&1 | head -2
 "$ROOT/runtime/llama/llama-server" --version 2>&1 | head -2 || true
