@@ -99,21 +99,53 @@ def _goto(page, url: str = TARGET_URL) -> None:
         page.wait_for_timeout(2_000)
 
 
-def _is_logged_in(page) -> bool:
-    """未登录也能对话，所以不能只看输入框。优先排除登录页和"登录"按钮。"""
+def _is_logged_in(page, wait_ms: int = 8_000) -> bool:
+    """未登录也能对话，所以不能只看输入框。优先排除登录页和"登录"按钮。
+
+    早期版本在 domcontentloaded 后 4 秒就判断，那时登录按钮还没渲染出来、
+    输入框已经可见，于是把未登录误判成已登录，消息发进登录墙白烧一轮。
+    改成轮询：等到出现"账号头像"或"登录按钮"任一强信号再下结论。
+    """
+    deadline = time.time() + wait_ms / 1000
+    while True:
+        state = _login_state(page)
+        if state is not None:
+            return state
+        if time.time() >= deadline:
+            return False
+        try:
+            page.wait_for_timeout(400)
+        except Exception:
+            return False
+
+
+def _login_state(page):
+    """True=已登录 / False=未登录 / None=还说不好。"""
     try:
         if "accounts.google.com" in page.url:
             return False
     except Exception:
         pass
-    # 页面上出现登录入口 = 未登录
+    # 强信号一：登录入口可见
     for sel in ('a[href*="ServiceLogin"]', 'button:has-text("登录")', 'a:has-text("登录")',
                 'button:has-text("Sign in")', 'a:has-text("Sign in")'):
         try:
-            if page.locator(sel).count() > 0 and page.locator(sel).first.is_visible():
+            loc = page.locator(sel)
+            if loc.count() > 0 and loc.first.is_visible():
                 return False
         except Exception:
             continue
+    # 强信号二：账号菜单 / 头像（已登录才会出现）
+    for sel in ('a[aria-label*="Google 账号"]', 'a[aria-label*="Google Account"]',
+                'img[alt*="个人资料"]', 'img[alt*="Profile"]', 'a[href*="SignOutOptions"]',
+                'a[aria-label*="设置"]'):
+        try:
+            loc = page.locator(sel)
+            if loc.count() > 0 and loc.first.is_visible():
+                return True
+        except Exception:
+            continue
+    # 弱信号：输入框（未登录时也可能渲染，只用来兜底）
     for sel in INPUT_SELECTORS:
         try:
             loc = page.locator(sel)
@@ -129,7 +161,7 @@ def _is_logged_in(page) -> bool:
                     return True
             except Exception:
                 continue
-    return False
+    return None
 
 
 def _main_text(page) -> str:
@@ -194,57 +226,155 @@ def _type_text(page, text: str) -> None:
     page.wait_for_timeout(300)
 
 
-# 把 <pre> 换成围栏代码块再取文本：inner_text 会被 HTML 的空白折叠吃掉缩进，
-# 但 <code> 内部的 textContent 是原样的。返回的字符串里代码都在 ``` 里，
-# split_reply.py 会自动剥掉围栏。
+# 返回的是渲染前的 Markdown 近似：标题带 #、粗体带 **、列表带 -/1.、代码带围栏和语言。
+# DOM -> Markdown。Gemini 把 ## / ** / 列表符号在渲染时丢掉了，
+# 只取 textContent 会得到"标题变纯文字、代码块语言变正文"的残废文本。
+# 这里按标签还原，代码块语言取自 aria-label 或 code-block 的头部 span。
+_MD_CONVERTER_JS = r"""
+// Gemini model-response DOM -> Markdown
+// 依赖：无。输入某个消息容器元素，输出渲染前的 Markdown 近似。
+function toMarkdown(root) {
+  const NL = "\n";
+  const SKIP = new Set(["BUTTON", "SVG", "STYLE", "SCRIPT", "PATH", "CIRCLE", "MAT-PROGRESS-SPINNER"]);
+  const BLOCK = new Set(["DIV", "SECTION", "ARTICLE", "MAIN", "HEADER", "FOOTER", "BLOCKQUOTE"]);
+
+  const txt = (el) => (el.textContent || "").replace(/\u00a0/g, " ");
+
+  function langOf(pre) {
+    const box = pre.closest("[aria-label]");
+    const raw = box ? box.getAttribute("aria-label") : "";
+    const lang = (raw || "").trim().toLowerCase();
+    if (!lang) return "";
+    if (/^(code|源代码|代码|代码段|code snippet|snippet)$/.test(lang)) return "";
+    return lang.replace(/\s+/g, "");
+  }
+
+  // 行内：粗体/斜体/行内代码/链接
+  function inline(node) {
+    let out = "";
+    for (const child of node.childNodes) {
+      if (child.nodeType === 3) { out += child.textContent.replace(/\u00a0/g, " "); continue; }
+      if (child.nodeType !== 1) continue;
+      const tag = child.tagName.toUpperCase();
+      if (SKIP.has(tag)) continue;
+      if (child.getAttribute("aria-hidden") === "true") continue;
+      if (child.hasAttribute("data-hide-from-message-actions")) continue;
+
+      if (tag === "BR") { out += NL; continue; }
+      if (tag === "B" || tag === "STRONG") { out += "**" + inline(child).trim() + "**"; continue; }
+      if (tag === "EM" || tag === "I") { out += "*" + inline(child).trim() + "*"; continue; }
+      if (tag === "CODE") { out += "`" + txt(child).replace(/`/g, "\\`").trim() + "`"; continue; }
+      if (tag === "A") {
+        const href = child.getAttribute("href") || "";
+        out += "[" + inline(child).trim() + "]" + (href ? "(" + href + ")" : "");
+        continue;
+      }
+      out += inline(child);
+    }
+    return out;
+  }
+
+  function block(node, depth) {
+    let out = "";
+    const pad = "  ".repeat(depth || 0);
+    for (const child of node.childNodes) {
+      if (child.nodeType === 3) {
+        const t = child.textContent.replace(/\u00a0/g, " ").trim();
+        if (t) out += t + NL + NL;
+        continue;
+      }
+      if (child.nodeType !== 1) continue;
+      const tag = child.tagName.toUpperCase();
+      if (SKIP.has(tag)) continue;
+      if (child.getAttribute("aria-hidden") === "true") continue;
+      if (child.hasAttribute("data-hide-from-message-actions")) continue;
+
+      if (/^H[1-6]$/.test(tag)) {
+        out += "#".repeat(Number(tag[1])) + " " + inline(child).trim() + NL + NL;
+        continue;
+      }
+      // 代码块整体（data-testid=code-block：头部有语言名和下载按钮，里面才是 pre）
+      if (child.matches('[data-testid="code-block"]')
+          || (child.hasAttribute("data-stream-block") && child.querySelector("pre"))) {
+        const pre = child.querySelector("pre");
+        const headSpan = child.querySelector("span");
+        const lang = langOf(pre) || (headSpan ? headSpan.textContent.trim().toLowerCase() : "");
+        const codeEl = pre.querySelector("code") || pre;
+        const code = (codeEl.textContent || "").replace(/\u00a0/g, " ").replace(/\s+$/, "");
+        out += "```" + lang + NL + code + NL + "```" + NL + NL;
+        continue;
+      }
+      // 代码块外框：带 aria-label 的容器里塞着 pre，只取 pre，丢掉语言标签和复制按钮
+      if (tag === "DIV" && child.hasAttribute("aria-label") && child.querySelector("pre")) {
+        const pre = child.querySelector("pre");
+        const lang = langOf(pre);
+        const codeEl = pre.querySelector("code") || pre;
+        const code = (codeEl.textContent || "").replace(/\u00a0/g, " ").replace(/\s+$/, "");
+        out += "```" + lang + NL + code + NL + "```" + NL + NL;
+        continue;
+      }
+      if (tag === "P") {
+        const t = inline(child).trim();
+        if (t) out += t + NL + NL;
+        continue;
+      }
+      if (tag === "PRE") {
+        const lang = langOf(child);
+        const codeEl = child.querySelector('code') || child;
+        const code = (codeEl.textContent || "").replace(/\u00a0/g, " ").replace(/\s+$/, "");
+        out += "```" + lang + NL + code + NL + "```" + NL + NL;
+        continue;
+      }
+      if (tag === "UL" || tag === "OL") {
+        let i = Number(child.getAttribute("start") || 1);
+        for (const li of child.querySelectorAll(":scope > li")) {
+          const body = block(li, 0).trim().replace(/\n{2,}/g, NL + pad + "  ");
+          const mark = tag === "OL" ? (i++) + "." : "-";
+          out += pad + mark + " " + body + NL;
+        }
+        out += NL;
+        continue;
+      }
+      if (tag === "TABLE") {
+        const rows = [];
+        for (const tr of child.querySelectorAll("tr")) {
+          const cells = [];
+          for (const cell of tr.querySelectorAll(":scope > th, :scope > td")) {
+            cells.push(block(cell, 0).replace(/\n+/g, " ").trim() || " ");
+          }
+          if (cells.length) rows.push(cells);
+        }
+        if (rows.length) {
+          const width = Math.max(...rows.map((r) => r.length));
+          const fmt = (r) => "| " + r.concat(Array(width - r.length).fill(" ")).join(" | ") + " |";
+          out += fmt(rows[0]) + NL + "| " + Array(width).fill("---").join(" | ") + " |" + NL;
+          for (const r of rows.slice(1)) out += fmt(r) + NL;
+          out += NL;
+        }
+        continue;
+      }
+      if (tag === "HR") { out += "---" + NL + NL; continue; }
+      if (BLOCK.has(tag)) {
+        const inner = block(child, depth);
+        out += inner.trim() ? inner : "";
+        continue;
+      }
+      const t = inline(child).trim();
+      if (t) out += t + NL + NL;
+    }
+    return out;
+  }
+
+  let md = block(root, 0);
+  md = md.replace(/[ \t]+\n/g, NL).replace(/\n{3,}/g, NL + NL).trim();
+  return md;
+}
+"""
+
 _RESPONSE_JS = """
 (el) => {
-    const NL = String.fromCharCode(10);
-    const FENCE = String.fromCharCode(96, 96, 96);
-    const BLOCK = new Set(['DIV', 'P', 'PRE', 'LI', 'UL', 'OL', 'H1', 'H2', 'H3', 'H4',
-                           'SECTION', 'ARTICLE', 'TABLE', 'TR', 'BLOCKQUOTE']);
-    const parts = [];
-
-    const walk = (node) => {
-        for (const child of node.childNodes) {
-            if (child.nodeType === 3) {
-                parts.push(child.textContent);
-                continue;
-            }
-            if (child.nodeType !== 1) {
-                continue;
-            }
-
-            const tag = (child.tagName || '').toUpperCase();
-
-            if (tag === 'PRE') {
-                const code = child.querySelector('code') || child;
-                parts.push(NL + FENCE + NL + (code.textContent || '') + NL + FENCE + NL);
-                continue;
-            }
-            if (tag === 'BUTTON' || tag === 'BR') {
-                if (tag === 'BR') {
-                    parts.push(NL);
-                }
-                continue;
-            }
-
-            if (!BLOCK.has(tag)) {
-                walk(child);
-                continue;
-            }
-
-            parts.push(NL);
-            walk(child);
-            parts.push(NL);
-        }
-    };
-
-    walk(el);
-
-    let out = parts.join('');
-    out = out.replace(new RegExp(NL + '{3,}', 'g'), NL + NL);
-    return out;
+""" + _MD_CONVERTER_JS + """
+    return toMarkdown(el);
 }
 """
 
@@ -290,10 +420,12 @@ def _wait_reply(page, baseline_main: str, baseline_count: int, timeout: int = 24
     seen = False
 
     while time.time() - start < timeout:
-        page.wait_for_timeout(1_200)
+        page.wait_for_timeout(800)
 
         try:
-            busy = page.locator('[aria-label*="停止"], [data-test-id="stop-button"]').count() > 0
+            busy = page.locator('[aria-label*="停止"], [aria-label*="Stop"], '
+                                '[data-test-id="stop-button"], button[aria-test-id="stop-button"]'
+                                ).count() > 0
         except Exception:
             busy = False
 
