@@ -301,6 +301,18 @@ def _wire_api_fields(card) -> None:
 # 硬件卡：后台探测完再回填
 # ------------------------------------------------------------
 
+def backend_label(device_id: str) -> str:
+    """设备 ID 的界面显示名。
+
+    llama.cpp 的 ID 本身就是 --device 要传的值（MTL0 / CUDA0 / Vulkan0），
+    这里只改显示、不改数据：Metal 后端显示成「Metal (MTL0)」，其余原样。
+    """
+    if device_id.startswith("MTL"):
+        return "Metal (%s)" % device_id
+
+    return device_id
+
+
 def _probe_hardware(page) -> None:
     card = getattr(page, "hardware", None)
 
@@ -318,7 +330,7 @@ def _probe_hardware(page) -> None:
             card.vram_value.setText(
                 "%s GB  ·  当前可用 %s GB" % (device.get("total_gb", "?"), free_gb)
             )
-            card.backend_value.setText(device.get("id", "-"))
+            card.backend_value.setText(backend_label(device.get("id", "-")))
         else:
             card.device_value.setText("未检测到可用的 GPU 后端")
             card.vram_value.setText("纯 CPU 模式，速度会慢很多")
