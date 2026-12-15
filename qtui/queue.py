@@ -35,7 +35,10 @@ class QueueItem:
 
     @property
     def name(self) -> str:
-        return Path(self.path).name
+        # 两种分隔符都认：Windows 上是 \，mac/Linux 上是 /。
+        # Path().name 在 mac 上不切反斜杠，喂 Windows 路径（测试里就是）会
+        # 把整条路径当文件名。
+        return self.path.replace("\\", "/").rstrip("/").rsplit("/", 1)[-1]
 
     @property
     def finished(self) -> bool:
