@@ -264,21 +264,9 @@ class HomePage(QWidget):
         banner.body.addLayout(status_row)
         root.addWidget(banner)
 
-        # 批量队列卡片：两部以上才出现，单部时保持原来的界面不动
-        self._queue_wrap = QWidget(container)
-        self._queue_wrap.setStyleSheet("background: transparent;")
-        wrap_layout = QVBoxLayout(self._queue_wrap)
-        wrap_layout.setContentsMargins(0, 14, 0, 0)
-        wrap_layout.setSpacing(0)
-        self.queue_card = QueueCard(self._queue_wrap)
-        self.queue_card.clear_clicked.connect(self.queue_clear.emit)
-        wrap_layout.addWidget(self.queue_card)
-        self._queue_wrap.setVisible(False)
-        root.addWidget(self._queue_wrap)
-
         root.addSpacing(14)
 
-        # 3) 两张 HomeCard 并排等宽
+        # 2) 两张 HomeCard 并排等宽
         cards_row = QHBoxLayout()
         cards_row.setContentsMargins(0, 0, 0, 0)
         cards_row.setSpacing(14)
@@ -309,18 +297,25 @@ class HomePage(QWidget):
         cards_row.addWidget(self.card_translate, 1)
         root.addLayout(cards_row, 0)
 
-        # 两张流水线状态卡：一键出片跑的时候，这里分别显示识别段和翻译段的进度
+        # 底部一块：单任务时是两张阶段状态卡；批量时整块换成队列卡片
         root.addSpacing(14)
 
-        status_row = QHBoxLayout()
+        self._status_wrap = QWidget(container)
+        self._status_wrap.setStyleSheet("background: transparent;")
+        status_row = QHBoxLayout(self._status_wrap)
         status_row.setContentsMargins(0, 0, 0, 0)
         status_row.setSpacing(14)
 
-        self.status_japanese = StatusCard("日语字幕", "VIDEO → JA", container)
-        self.status_translate = StatusCard("字幕翻译", "JA → ZH", container)
+        self.status_japanese = StatusCard("日语字幕", "VIDEO → JA", self._status_wrap)
+        self.status_translate = StatusCard("字幕翻译", "JA → ZH", self._status_wrap)
         status_row.addWidget(self.status_japanese, 1)
         status_row.addWidget(self.status_translate, 1)
-        root.addLayout(status_row, 0)
+        root.addWidget(self._status_wrap)
+
+        self.queue_card = QueueCard(container)
+        self.queue_card.clear_clicked.connect(self.queue_clear.emit)
+        self.queue_card.setVisible(False)
+        root.addWidget(self.queue_card)
 
         # 剩余高度交给空白，卡片保持自然高度（和 Tk 版一致）
         root.addStretch(1)
@@ -367,11 +362,16 @@ class HomePage(QWidget):
     # ------------------------------------------------------------
 
     def render_queue(self, queue) -> None:
-        """队列有变化就重画那张卡片。空队列 / 单部不显示。"""
-        show = len(queue) > 1
-        self._queue_wrap.setVisible(show)
+        """队列有变化就重画那张卡片。
 
-        if show:
+        批量（超过一部）：队列卡片顶掉底部两张状态卡；
+        单部 / 空队列：恢复那两张状态卡，队列卡片隐藏。
+        """
+        batch = len(queue) > 1
+        self.queue_card.setVisible(batch)
+        self._status_wrap.setVisible(not batch)
+
+        if batch:
             self.queue_card.render(queue)
 
     # ------------------------------------------------------------

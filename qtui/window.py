@@ -311,12 +311,23 @@ class MainWindow(QMainWindow):
         home.files_dropped.connect(self._on_files_dropped)
 
         def on_progress(value: float, text: str) -> None:
-            home.progress.set(value)
-            home.progress_text.setText("%d%%" % round(value))
-            home.progress_status.setText(text)
+            # 批量时横幅是整批的总进度：跑完几部 + 当前这部走到哪
+            if queue.multi:
+                finished = queue.count("done", "failed", "cancelled")
+                total = queue.total
+                overall = (finished + max(0.0, min(100.0, value)) / 100.0) / total * 100.0
+                overall = max(0.0, min(100.0, overall))
+                index = queue.current + 1 if queue.current >= 0 else min(finished + 1, total)
+                status_text = "第 %d / %d 部 · %s" % (index, total, text)
+            else:
+                overall = value
+                status_text = text
 
-            # 一条命令跑完两段流水线，把总进度拆开喂给两张卡：
-            # 识别段占前 52%，翻译段从 56% 开始
+            home.progress.set(overall)
+            home.progress_text.setText("%d%%" % round(overall))
+            home.progress_status.setText(status_text)
+
+            # 一张卡管识别段，一张管翻译段（批量时这两张卡被队列卡片顶掉）
             japanese = getattr(home, "status_japanese", None)
             translate = getattr(home, "status_translate", None)
 
@@ -330,6 +341,8 @@ class MainWindow(QMainWindow):
                     japanese.set_status("done", "日语字幕完成", 100.0)
                     translate.set_status("running", text, 92.0)
 
+            # 02 / 03 页各跑各的：传进去的是这一部自己的流水线进度，
+            # 由 _sync_oneshot_pages 再拆成 02 只走识别段、03 只走翻译段
             self._sync_oneshot_pages(value, text)
 
             if queue.running:
@@ -586,9 +599,15 @@ class MainWindow(QMainWindow):
         japanese = self.pages.get("japanese")
         translate = self.pages.get("translate")
 
+        prefix = ""
+        queue = getattr(self, "queue", None)
+
+        if queue is not None and getattr(queue, "multi", False) and queue.current >= 0:
+            prefix = "第 %d/%d 部 · " % (queue.current + 1, queue.total)
+
         if japanese is not None:
             percent = 100.0 if value >= 56 else min(100.0, value / 52.0 * 100.0)
-            japanese.set_progress(percent, text if value < 56 else "日语字幕完成")
+            japanese.set_progress(percent, prefix + (text if value < 56 else "日语字幕完成"))
 
             if value < 50:
                 japanese.set_stage(0, "running")
@@ -606,16 +625,16 @@ class MainWindow(QMainWindow):
 
         if translate is not None:
             if value < 56:
-                translate.set_progress(0.0, "等待识别完成")
+                translate.set_progress(0.0, prefix + "等待识别完成")
                 translate.set_stage(0, "pending", "跳过")
                 translate.set_stage(1, "pending")
             elif value < 88:
-                translate.set_progress((value - 56.0) / 32.0 * 100.0, text)
+                translate.set_progress((value - 56.0) / 32.0 * 100.0, prefix + text)
                 translate.set_stage(0, "pending", "跳过")
                 translate.set_stage(1, "running")
                 self._oneshot_phase = "translate"
             else:
-                translate.set_progress(min(99.0, 90.0 + (value - 88.0) * 0.9), text)
+                translate.set_progress(min(99.0, 90.0 + (value - 88.0) * 0.9), prefix + text)
                 translate.set_stage(1, "done")
                 translate.set_stage(2, "running")
                 self._oneshot_phase = "mux"

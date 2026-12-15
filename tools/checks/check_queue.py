@@ -94,10 +94,12 @@ def main() -> None:
     app, win = bootstrap()
     home = win.pages["home"]
 
-    check("初始队列卡片隐藏", not home._queue_wrap.isVisible())
+    check("初始队列卡片隐藏", home.queue_card.isHidden())
+    check("初始状态卡可见", not home._status_wrap.isHidden())
 
     win.queue.reset([r"C:\fake\ep01.mkv", r"C:\fake\ep02.mkv", r"C:\fake\ep03.mkv"])
-    check("三部时卡片出现", home._queue_wrap.isVisible())
+    check("三部时卡片出现", not home.queue_card.isHidden())
+    check("三部时状态卡被顶掉", home._status_wrap.isHidden())
     equal("三行", len(home.queue_card._rows), 3)
     equal("第一行初始状态", home.queue_card._rows[0]._status.text(), "等待")
 
@@ -120,11 +122,13 @@ def main() -> None:
 
     # 清空 → 卡片隐藏
     win.queue.clear()
-    check("清空后卡片隐藏", not home._queue_wrap.isVisible())
+    check("清空后卡片隐藏", home.queue_card.isHidden())
+    check("清空后状态卡回来", not home._status_wrap.isHidden())
 
     # 单部不显示卡片（保持原来的界面）
     win.queue.reset([r"C:\fake\only.mkv"])
-    check("单部不显示队列卡片", not home._queue_wrap.isVisible())
+    check("单部不显示队列卡片", home.queue_card.isHidden())
+    check("单部保留状态卡", not home._status_wrap.isHidden())
     win.queue.clear()
 
     # ---- 2b) 02 / 03 页的 OUTPUT 看板 ----
@@ -218,6 +222,41 @@ def main() -> None:
     check("长列表反复更新不崩", True)
     b2.close()
     b2.deleteLater()
+
+    # ---- 2d) 批量总进度 vs 02 / 03 各管各的阶段进度 ----
+    win.queue.reset([r"C://fake//p1.mkv", r"C://fake//p2.mkv"])
+    win.queue.start_next()
+    win.queue.mark_running(True)      # 第 1 部完成
+    win.queue.start_next()            # 第 2 部在跑
+
+    win.pages["home"].oneshot.progress.emit(26.0, "语音识别 40 / 100")
+
+    # 整批 =（已完成 1 部 + 当前部 26%）/ 2 = 63%
+    equal("批量横幅总进度", home.progress_text.text(), "63%")
+    check("批量横幅文字带部序号",
+          home.progress_status.text() == "第 2 / 2 部 · 语音识别 40 / 100",
+          home.progress_status.text())
+    equal("02 页只走识别段（26% → 50%）", jp.progress_value.text(), "50%")
+    equal("03 页识别阶段仍是 0", tr.progress_value.text(), "0%")
+    check("02 页进度文字带部序号",
+          jp.progress_text.text().startswith("第 2/2 部 · "), jp.progress_text.text())
+
+    win.pages["home"].oneshot.progress.emit(70.0, "翻译 120 / 300")
+    # 整批 =（1 + 70%）/ 2 = 85%
+    equal("批量横幅总进度（翻译段）", home.progress_text.text(), "85%")
+    equal("02 页识别段已满", jp.progress_value.text(), "100%")
+    equal("03 页只走翻译段（70 → 44%）", tr.progress_value.text(), "44%")
+    check("03 页进度文字带部序号",
+          tr.progress_text.text().startswith("第 2/2 部 · "), tr.progress_text.text())
+
+    # 单部：横幅就是这一部自己的进度，不带部序号
+    win.queue.clear()
+    win.queue.reset([r"C://fake//solo.mkv"])
+    win.queue.start_next()
+    win.pages["home"].oneshot.progress.emit(26.0, "语音识别 40 / 100")
+    equal("单部横幅进度", home.progress_text.text(), "26%")
+    equal("单部横幅文字不加前缀", home.progress_status.text(), "语音识别 40 / 100")
+    win.queue.clear()
 
     # ---- 3) 横幅按钮的批量文案 ----
     home.set_running(True, batch=True)
