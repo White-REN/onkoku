@@ -279,6 +279,44 @@ def main() -> None:
     equal("单部横幅文字不加前缀", home.progress_status.text(), "语音识别 40 / 100")
     win.queue.clear()
 
+    # ---- 2e) 取消 / 失败后：02 页已做完字幕的仍算完成 ----
+    win.queue.reset([r"C://fake//c1.mkv", r"C://fake//c2.mkv", r"C://fake//c3.mkv"])
+    win.queue.start_next()
+    win.queue.update_progress(70.0, "翻译 100 / 300")      # 字幕已完成，正在翻译
+    win.queue.mark_running(False, cancelled=True)          # 翻译中途取消
+    win.queue.start_next()
+    win.queue.update_progress(10.0, "语音识别 5 / 100")    # 识别中途取消
+    win.queue.mark_running(False, cancelled=True)
+
+    jp_rows = [(r._glyph.text(), r._state.text()) for r in board.finished_column._rows]
+    tr_rows = [(r._glyph.text(), r._state.text()) for r in tr.queue_board.finished_column._rows]
+    check("02 页：翻译段取消的那部仍是完成",
+          jp_rows[0] == ("●", "完成"), jp_rows)
+    check("02 页：识别段取消的那部是已取消",
+          jp_rows[1] == ("—", "已取消"), jp_rows)
+    check("03 页：翻译中途取消的是已取消",
+          tr_rows[0] == ("—", "已取消"), tr_rows)
+
+    # 失败同理：字幕做完后在翻译段失败，02 页仍显示完成
+    win.queue.reset([r"C://fake//f1.mkv", r"C://fake//f2.mkv"])
+    win.queue.start_next()
+    win.queue.update_progress(70.0, "翻译 100 / 300")
+    win.queue.mark_running(False, "HTTP 401")
+    jp_fail = [(r._glyph.text(), r._state.text()) for r in board.finished_column._rows]
+    tr_fail = [(r._glyph.text(), r._state.text()) for r in tr.queue_board.finished_column._rows]
+    check("02 页：翻译段失败的字幕仍算完成", jp_fail[0] == ("●", "完成"), jp_fail)
+    check("03 页：翻译段失败显示失败", tr_fail[0] == ("✕", "失败"), tr_fail)
+    win.queue.clear()
+
+    # 进度条：线性缓动
+    from PySide6.QtCore import QEasingCurve
+    from qtui.widgets import Bar
+
+    bar = Bar()
+    check("进度条线性缓动", bar._anim.easingCurve().type() == QEasingCurve.Type.Linear,
+          str(bar._anim.easingCurve().type()))
+    equal("进度条过渡时长", bar._anim.duration(), 600)
+
     # ---- 3) 横幅按钮的批量文案 ----
     home.set_running(True, batch=True)
     equal("批量运行文案", home.start_btn.text(), "取消队列")

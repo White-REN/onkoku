@@ -281,7 +281,18 @@ class QueueBoard(QWidget):
                     waiting.append((view, kind))
 
             else:
-                finished.append((_view(item, item.state), item.state))
+                # 02 页：字幕已经做完（进到翻译段，进度 ≥ 56）之后才取消 / 翻译阶段失败，
+                # 这一部的字幕仍然是已完成的，不要跟着变成「已取消 / 失败」
+                done_subtitle = (
+                    stage == "subtitle"
+                    and item.state in ("cancelled", "failed")
+                    and getattr(item, "percent", 0.0) >= 56
+                )
+
+                if done_subtitle:
+                    finished.append((_View(item, "done", 100.0, ""), "done"))
+                else:
+                    finished.append((_view(item, item.state), item.state))
 
         # 正在跑的那部永远排最上面（翻译页识别阶段它是「等待」，也排最上）
         waiting.sort(key=lambda pair: 0 if pair[1] == "running" else 1)

@@ -254,7 +254,11 @@ class Btn(QPushButton):
 
 
 class Bar(QWidget):
-    """圆头平滑补间进度条，0~100 范围，420ms 缓动过渡。"""
+    """圆头平滑补间进度条，0~100 范围。
+
+    匀速（线性）过渡：OutCubic 是「快起慢收」，配合子进程一秒左右才报一次
+    的进度会一跳一停，看着生硬。线性 + 稍长的 600ms 更像一直在走。
+    """
 
     def __init__(self, height: int = 4, parent: QWidget | None = None):
         super().__init__(parent)
@@ -263,8 +267,8 @@ class Bar(QWidget):
         self._progress = 0.0
 
         self._anim = QPropertyAnimation(self, b"progress", self)
-        self._anim.setDuration(420)
-        self._anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._anim.setDuration(600)
+        self._anim.setEasingCurve(QEasingCurve.Type.Linear)
 
     def _get_progress(self) -> float:
         return self._progress
