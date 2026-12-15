@@ -147,7 +147,7 @@ def main() -> None:
 
     equal("等待列三行", len(board.waiting_column._rows), 3)
     equal("已完成列零行", len(board.finished_column._rows), 0)
-    check("已完成空状态提示可见", not board.finished_column._empty.isHidden())
+    check("已完成列空时不显示提示文字", board.finished_column._empty.isHidden())
     equal("等待列第一行状态", board.waiting_column._rows[0]._state.text(), "等待")
 
     win.queue.start_next()
@@ -180,6 +180,9 @@ def main() -> None:
     equal("完成后已完成列一行", len(board.finished_column._rows), 1)
     done_row = board.finished_column._rows[0]
     equal("完成行文案", done_row._state.text(), "完成")
+    equal("完成行是绿圆点", done_row._glyph.text(), "●")
+    check("绿圆点用强调色", "d9ff64" in done_row._glyph.styleSheet().lower(),
+          done_row._glyph.styleSheet())
     check("完成行用强调色", "d9ff64" in done_row._state.styleSheet().lower(),
           done_row._state.styleSheet())
     equal("等待列剩两行", len(board.waiting_column._rows), 2)

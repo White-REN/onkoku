@@ -107,7 +107,7 @@ class BoardRow(QWidget):
                 self._sub.setVisible(True)
 
         elif kind == "done":
-            self._paint("✓", ACCENT, TEXT_2, "完成", ACCENT)
+            self._paint("●", ACCENT, TEXT_2, "完成", ACCENT)
 
         elif kind == "cancelled":
             self._paint("—", TEXT_3, TEXT_3, "已取消", TEXT_3)
@@ -190,7 +190,8 @@ class _Column(QWidget):
         for row, (item, kind) in zip(self._rows, entries):
             row.update_item(item, kind)
 
-        self._empty.setVisible(count == 0)
+        # 空状态文字：调用方传空串就不显示（已完成列不要「还没有跑完的」）
+        self._empty.setVisible(count == 0 and bool(self._empty.text()))
         self._count.setText(str(count))
 
         scrollbar = self._scroll.verticalScrollBar()
@@ -249,7 +250,7 @@ class QueueBoard(QWidget):
         divider.setStyleSheet(f"background-color: {STROKE_SOFT};")
         cols.addWidget(divider)
 
-        self.finished_column = _Column("已完成", "还没有跑完的", anchor="bottom", parent=card)
+        self.finished_column = _Column("已完成", "", anchor="bottom", parent=card)
         cols.addWidget(self.finished_column, 1)
 
         card.body.addLayout(cols)
