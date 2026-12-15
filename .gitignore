@@ -28,3 +28,11 @@ Thumbs.db
 
 # 评测缓存（识别结果、参考文本）
 eval_cache/
+# 本机开发辅助：Gemini 桥接、回复拆分工具有关
+gemini_bridge.py
+gemini_bridge.py.bak
+gemini-bridge.cmd
+AGENTS.md
+tools/split_reply.py
+tools/append_class.py
+tools/build_widgets.py

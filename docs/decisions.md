@@ -2251,3 +2251,12 @@ prompt 里给的事实一条没进它的输出。
 - 合并只在本地（未推送），`git reset --hard 27ee31a` 回退；`origin/mac` 原样不动
 - 工作区里 mac 侧解压出的未跟踪文件原样放回
 - 项目记忆里的同步规则改成单向，并写明「用户没让合就不合」
+
+## 2026-12-15 清掉仓库里的非产品文件
+
+用户指出 `gemini_bridge.py` 与项目无关。盘点后从仓库移除 6 个（本地文件保留，加进 .gitignore）：
+- `gemini_bridge.py` / `gemini-bridge.cmd`：Gemini 桥接
+- `AGENTS.md`：与 Gemini 协作的 agent 协议
+- `tools/split_reply.py` / `tools/append_class.py` / `tools/build_widgets.py`：解析 Gemini 回复的辅助工具
+
+保留：`tools/eval.py`（字幕质量回归，产品开发用）、`check_srt.py`（字幕质量量化）。
