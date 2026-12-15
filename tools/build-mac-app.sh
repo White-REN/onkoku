@@ -22,21 +22,32 @@ RES="$APP/Contents/MacOS"
 
 echo "=== 1/4 图标 ==="
 
-if [ ! -f installer/Onkoku.icns ] || [ installer/app.ico -nt installer/Onkoku.icns ]; then
+# 图标源：installer/app-icon-1024.png（1024 主图，由原始 1536x1024 logo 合成）。
+# 没有它才退回 app.ico —— 那个只有 256，放到 Retina 的 Dock 上会糊。
+ICON_SRC="installer/app-icon-1024.png"
+
+if [ ! -f "$ICON_SRC" ]; then
+    ICON_SRC="installer/app.ico"
+fi
+
+if [ ! -f installer/Onkoku.icns ] || [ "$ICON_SRC" -nt installer/Onkoku.icns ] || [ installer/app.ico -nt installer/Onkoku.icns ]; then
     rm -rf /tmp/onkoku.iconset
     mkdir -p /tmp/onkoku.iconset
-    sips -s format png installer/app.ico --out /tmp/onkoku-src.png >/dev/null
-    for size in 16 32 128 256 512; do
+    sips -s format png "$ICON_SRC" --out /tmp/onkoku-src.png >/dev/null
+
+    # iconset 要求十档齐全：1x 五档 + @2x 五档，最高 1024
+    for size in 16 32 64 128 256 512; do
         sips -z $size $size /tmp/onkoku-src.png --out "/tmp/onkoku.iconset/icon_${size}x${size}.png" >/dev/null
     done
-    # @2x 用相邻档放大，图标只有 256 源图，512@2x 是插值，肉眼可接受
-    cp /tmp/onkoku.iconset/icon_16x16.png   /tmp/onkoku.iconset/icon_16x16@2x.png
-    cp /tmp/onkoku.iconset/icon_32x32.png   /tmp/onkoku.iconset/icon_32x32@2x.png
-    cp /tmp/onkoku.iconset/icon_128x128.png /tmp/onkoku.iconset/icon_128x128@2x.png
-    cp /tmp/onkoku.iconset/icon_256x256.png /tmp/onkoku.iconset/icon_256x256@2x.png
+
+    cp /tmp/onkoku.iconset/icon_32x32.png   /tmp/onkoku.iconset/icon_16x16@2x.png
+    cp /tmp/onkoku.iconset/icon_64x64.png   /tmp/onkoku.iconset/icon_32x32@2x.png
+    cp /tmp/onkoku.iconset/icon_256x256.png /tmp/onkoku.iconset/icon_128x128@2x.png
+    cp /tmp/onkoku.iconset/icon_512x512.png /tmp/onkoku.iconset/icon_256x256@2x.png
     sips -z 1024 1024 /tmp/onkoku-src.png --out /tmp/onkoku.iconset/icon_512x512@2x.png >/dev/null
+
     iconutil -c icns /tmp/onkoku.iconset -o installer/Onkoku.icns
-    echo "已生成 installer/Onkoku.icns"
+    echo "已生成 installer/Onkoku.icns（源：$ICON_SRC）"
 else
     echo "沿用现有 installer/Onkoku.icns"
 fi

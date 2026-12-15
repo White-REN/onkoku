@@ -60,13 +60,16 @@ class _BrandHeader(QWidget):
         if logo_path.is_file():
             pm = QPixmap(str(logo_path))
             if not pm.isNull():
-                # logo.png 本身就是 32x32 成品，缩放会糊；Tk 版也是按原尺寸贴
-                self._logo_pixmap = pm.scaled(
-                    32,
-                    32,
+                # 按 2x 取图并声明 devicePixelRatio：Retina 上 32pt 的图标
+                # 要 64 物理像素才不发虚；drawPixmap(18, 13, pm) 仍按逻辑尺寸画。
+                pm = pm.scaled(
+                    64,
+                    64,
                     Qt.AspectRatioMode.KeepAspectRatio,
                     Qt.TransformationMode.SmoothTransformation,
                 )
+                pm.setDevicePixelRatio(2.0)
+                self._logo_pixmap = pm
 
         title = QLabel("Onkoku", self)
         title.setFont(font_ui(13, bold=True))

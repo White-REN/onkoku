@@ -6,6 +6,7 @@
 
 from PySide6.QtCore import (
     QEasingCurve,
+    QPointF,
     QPropertyAnimation,
     QRect,
     QRectF,
@@ -1006,21 +1007,26 @@ class BrandLogo(QWidget):
         if logo_file.is_file():
             pm = QPixmap(str(logo_file))
             if not pm.isNull():
-                self._pixmap = pm.scaled(
-                    32,
-                    32,
+                # 按 2x 取图并声明 devicePixelRatio：Retina 上 32pt 的图标
+                # 要 64 物理像素才不发虚；绘制时仍按 32x32 逻辑尺寸定位。
+                pm = pm.scaled(
+                    64,
+                    64,
                     Qt.AspectRatioMode.KeepAspectRatio,
                     Qt.TransformationMode.SmoothTransformation,
                 )
+                pm.setDevicePixelRatio(2.0)
+                self._pixmap = pm
 
     def paintEvent(self, _event) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
 
         if self._pixmap is not None:
-            x = (32 - self._pixmap.width()) // 2
-            y = (32 - self._pixmap.height()) // 2
-            painter.drawPixmap(x, y, self._pixmap)
+            size = self._pixmap.deviceIndependentSize()
+            x = (32 - size.width()) / 2
+            y = (32 - size.height()) / 2
+            painter.drawPixmap(QPointF(x, y), self._pixmap)
         else:
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(QColor(LAYER_ALT))
