@@ -36,6 +36,9 @@ SOURCE_HINT = "把文件拖进来，或点右侧「浏览」"
 class PipelinePage(QWidget):
     """日语字幕 / 字幕翻译共用的单任务流水线页面模板。"""
 
+    # 这一页关心流水线的哪一段：子类覆盖（subtitle / translate）
+    queue_stage = "all"
+
     browse_clicked = Signal()
     primary_clicked = Signal()
     open_folder_clicked = Signal()
@@ -367,7 +370,7 @@ class PipelinePage(QWidget):
         self.queue_board.setVisible(batch)
 
         if batch:
-            self.queue_board.update_queue(queue)
+            self.queue_board.update_queue(queue, self.queue_stage)
 
     def set_cancelling(self) -> None:
         """点了取消、进程还没退干净：按钮先失效，避免连点。"""

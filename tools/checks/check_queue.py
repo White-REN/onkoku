@@ -151,12 +151,30 @@ def main() -> None:
     equal("等待列第一行状态", board.waiting_column._rows[0]._state.text(), "等待")
 
     win.queue.start_next()
-    win.queue.update_progress(45.0, "翻译 100 / 300")
+    win.queue.update_progress(26.0, "语音识别 40 / 100")
     first = board.waiting_column._rows[0]
-    equal("运行行百分比", first._state.text(), "45%")
+    equal("02 看板运行行只走识别段（26 → 50%）", first._state.text(), "50%")
     check("运行行有进度条", not first._bar.isHidden())
-    check("运行行有阶段说明", not first._sub.isHidden() and "翻译" in first._sub.text(),
+    check("运行行有阶段说明", not first._sub.isHidden() and "语音识别" in first._sub.text(),
           first._sub.text())
+
+    # 03 页：识别阶段运行项只显示「等待」，不显示「语音识别」
+    tr_wait = tr.queue_board.waiting_column._rows[0]
+    equal("03 看板识别阶段显示等待", tr_wait._state.text(), "等待")
+    tr_names = [r._name.fullText() for r in tr.queue_board.waiting_column._rows]
+    check("03 看板三行都在等待列", len(tr_names) == 3, tr_names)
+
+    # 翻译段：02 看板把这部算作字幕已完成；03 看板开始走翻译百分比
+    win.queue.update_progress(70.0, "翻译 120 / 300")
+    equal("02 看板翻译阶段字幕算完成", board.finished_column._rows[-1]._state.text(), "完成")
+    equal("02 看板等待列只剩没开始的", len(board.waiting_column._rows), 2)
+    tr_run = tr.queue_board.waiting_column._rows[0]
+    equal("03 看板翻译段百分比（70 → 44%）", tr_run._state.text(), "44%")
+    check("03 看板出现翻译说明", not tr_run._sub.isHidden() and "翻译" in tr_run._sub.text(),
+          tr_run._sub.text())
+
+    win.queue.update_progress(30.0, "语音识别 60 / 100")
+    win.queue.update_progress(70.0, "翻译 120 / 300")
 
     win.queue.mark_running(True)
     equal("完成后已完成列一行", len(board.finished_column._rows), 1)
@@ -168,7 +186,7 @@ def main() -> None:
 
     win.queue.start_next()
     win.queue.mark_running(False, "HTTP 401 invalid api key")
-    fail_row = board.finished_column._rows[1]
+    fail_row = board.finished_column._rows[-1]
     equal("失败行文案", fail_row._state.text(), "失败")
     check("失败行整行红字",
           all("ff6b6b" in lbl.styleSheet().lower()
@@ -179,7 +197,7 @@ def main() -> None:
 
     win.queue.cancel_remaining()
     equal("取消行进已完成列", len(board.finished_column._rows), 3)
-    equal("取消行文案", board.finished_column._rows[2]._state.text(), "已取消")
+    equal("取消行文案", board.finished_column._rows[-1]._state.text(), "已取消")
     equal("看板汇总", board._summary.text(), "已处理 3 / 3")
 
     win.queue.clear()

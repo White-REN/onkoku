@@ -255,21 +255,85 @@ class QueueBoard(QWidget):
         card.body.addLayout(cols)
         root.addWidget(card, 1)
 
-    def update_queue(self, queue) -> None:
+    def update_queue(self, queue, stage: str = "all") -> None:
+        """把队列投影成这一页关心的阶段状态。
+
+        stage:
+          "subtitle" —— 02 页：只关心识别 / 断句；翻译段开始后这部就算「已完成」
+          "translate" —— 03 页：识别段里显示「等待」，翻译开始才走百分比
+          "all" —— 工作台那种全局视角（目前用 QueueCard，不走这里）
+        """
         waiting: list[tuple[object, str]] = []
         finished: list[tuple[object, str]] = []
 
         for item in queue.items:
-            if item.state in ("pending", "running"):
-                waiting.append((item, item.state))
-            else:
-                finished.append((item, item.state))
+            if item.state == "pending":
+                waiting.append((_view(item, "pending"), "pending"))
 
-        # 正在跑的那部永远排最上面
+            elif item.state == "running":
+                view, kind = _project_running(item, stage)
+
+                if kind == "done":
+                    # 02 页：这一部的字幕已经做完，后面是翻译的事
+                    finished.append((view, kind))
+                else:
+                    waiting.append((view, kind))
+
+            else:
+                finished.append((_view(item, item.state), item.state))
+
+        # 正在跑的那部永远排最上面（翻译页识别阶段它是「等待」，也排最上）
         waiting.sort(key=lambda pair: 0 if pair[1] == "running" else 1)
 
         self.waiting_column.render(waiting)
         self.finished_column.render(finished)
 
-        done = queue.count("done", "failed", "cancelled")
-        self._summary.setText(f"已处理 {done} / {queue.total}")
+        # 「已处理」按本页的投影算：02 页在翻译阶段把字幕做完的也算已处理
+        self._summary.setText(f"已处理 {len(finished)} / {queue.total}")
+
+
+class _View:
+    """给 BoardRow 用的只读投影，字段和 QueueItem 对齐。"""
+
+    __slots__ = ("name", "path", "state", "reason", "percent", "detail")
+
+    def __init__(self, item, state: str, percent: float = 0.0, detail: str = ""):
+        self.name = item.name
+        self.path = item.path
+        self.state = state
+        self.reason = getattr(item, "reason", "")
+        self.percent = percent
+        self.detail = detail
+
+
+def _view(item, state: str) -> _View:
+    return _View(item, state, getattr(item, "percent", 0.0), getattr(item, "detail", ""))
+
+
+def _project_running(item, stage: str):
+    """当前这一部在本页看来是什么状态。返回 (view, kind)。
+
+    流水线骨架：识别 0~52、断句 52~56、翻译 56~88、封装 88~100。
+    """
+    value = item.percent
+
+    if stage == "subtitle":
+        if value < 56:
+            # 02 页的进度条只走识别段：0~52 映射到 0~100，断句段直接算满
+            percent = 100.0 if value >= 52 else min(100.0, value / 52.0 * 100.0)
+            return _View(item, "running", percent, item.detail), "running"
+        # 字幕已经做完了，剩下是翻译的事——02 页把它算进「已完成」
+        return _View(item, "done", 100.0, ""), "done"
+
+    if stage == "translate":
+        if value < 56:
+            # 语音识别 / 断句还没结束：翻译这边就是等，不显示别人的阶段文字
+            return _View(item, "pending"), "pending"
+        if value < 88:
+            percent = (value - 56.0) / 32.0 * 100.0
+        else:
+            percent = min(99.0, 90.0 + (value - 88.0) * 0.9)
+        return _View(item, "running", percent, item.detail), "running"
+
+    # all / 未知：原样
+    return _view(item, "running"), "running"
