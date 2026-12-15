@@ -30,37 +30,7 @@ from qtui.theme import (
     font_mono,
     font_ui,
 )
-from qtui.widgets import Bar, Card
-
-
-class _ElidedLabel(QLabel):
-    """文件名太长时中间省略，不把列撑开。"""
-
-    def __init__(self, text: str = "", parent: QWidget | None = None):
-        super().__init__(parent)
-        self._full = text
-        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
-        self.setMinimumWidth(0)
-
-    def setText(self, text: str) -> None:  # noqa: N802 - Qt 命名
-        self._full = text
-        self._apply()
-
-    def fullText(self) -> str:
-        return self._full
-
-    def resizeEvent(self, event) -> None:
-        super().resizeEvent(event)
-        self._apply()
-
-    def _apply(self) -> None:
-        width = max(0, self.width())
-        elided = (
-            self.fontMetrics().elidedText(self._full, Qt.TextElideMode.ElideMiddle, width)
-            if width
-            else self._full
-        )
-        super().setText(elided)
+from qtui.widgets import Bar, Card, ElidedLabel
 
 
 class BoardRow(QWidget):
@@ -83,7 +53,7 @@ class BoardRow(QWidget):
         self._glyph.setFixedWidth(12)
         line.addWidget(self._glyph, 0, Qt.AlignmentFlag.AlignVCenter)
 
-        self._name = _ElidedLabel("", self)
+        self._name = ElidedLabel("", self, color=TEXT_2)
         self._name.setFont(font_ui(9))
         line.addWidget(self._name, 1, Qt.AlignmentFlag.AlignVCenter)
 
@@ -108,7 +78,7 @@ class BoardRow(QWidget):
                state_text: str, state_color: str) -> None:
         self._glyph.setText(glyph)
         self._glyph.setStyleSheet(f"color: {glyph_color}; background: transparent;")
-        self._name.setStyleSheet(f"color: {name_color}; background: transparent;")
+        self._name.set_color(name_color)
         self._state.setText(state_text)
         self._state.setStyleSheet(f"color: {state_color}; background: transparent;")
 
@@ -149,8 +119,11 @@ class BoardRow(QWidget):
 class _Column(QWidget):
     """看板的一栏：标题 + 数量 + 可滚动的行列表。"""
 
-    def __init__(self, title: str, empty_text: str, parent: QWidget | None = None):
+    def __init__(self, title: str, empty_text: str,
+                 anchor: str = "top", parent: QWidget | None = None):
         super().__init__(parent)
+        # 滚动条停在哪：等待列贴顶（在跑的永远在最上面），已完成列贴底（看最新结果）
+        self._anchor = anchor
         self.setStyleSheet("background: transparent;")
 
         outer = QVBoxLayout(self)
@@ -220,11 +193,10 @@ class _Column(QWidget):
         self._empty.setVisible(count == 0)
         self._count.setText(str(count))
 
-        # 新的一行滚到可见处
-        if count:
-            scrollbar = self._scroll.verticalScrollBar()
-            if scrollbar is not None:
-                scrollbar.setValue(scrollbar.maximum())
+        scrollbar = self._scroll.verticalScrollBar()
+
+        if scrollbar is not None:
+            scrollbar.setValue(0 if self._anchor == "top" else scrollbar.maximum())
 
 
 class QueueBoard(QWidget):
@@ -267,7 +239,7 @@ class QueueBoard(QWidget):
         cols.setContentsMargins(0, 0, 0, 0)
         cols.setSpacing(14)
 
-        self.waiting_column = _Column("等待队列", "没有等待中的任务", card)
+        self.waiting_column = _Column("等待队列", "没有等待中的任务", anchor="top", parent=card)
         cols.addWidget(self.waiting_column, 1)
 
         divider = QFrame(card)
@@ -277,7 +249,7 @@ class QueueBoard(QWidget):
         divider.setStyleSheet(f"background-color: {STROKE_SOFT};")
         cols.addWidget(divider)
 
-        self.finished_column = _Column("已完成", "还没有跑完的", card)
+        self.finished_column = _Column("已完成", "还没有跑完的", anchor="bottom", parent=card)
         cols.addWidget(self.finished_column, 1)
 
         card.body.addLayout(cols)

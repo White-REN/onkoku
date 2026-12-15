@@ -2306,3 +2306,32 @@ prompt 里给的事实一条没进它的输出。
 - `PipelinePage.show_queue(queue)`：队列超过一部时显示看板并隐藏日志面板；单部/空队列恢复日志
 - `window._wire_oneshot` 的 `queue.changed` 同时刷新工作台卡片和 02/03 看板
 - `check_queue.py` 加 20 项看板断言（结构、颜色、失败红字、空状态、单部让位日志），共 77 项
+
+## 2026-12-15 闪退：ElidedLabel 在 resizeEvent 里 setText 递归到栈溢出
+
+### 现象
+
+用户 16:20:53 启动 2.9.0，约 8 秒后 GUI 崩溃（DWrite.dll，x c00000fd 栈溢出），
+子进程 main.py / transcribe 成了孤儿继续跑（已清理）。
+
+### 定位
+
+`%LOCALAPPDATA%\CrashDumps\Onkoku.exe.<pid>.dmp` 用 minidump 解析：
+崩溃线程栈占满 1.92MB，同一个调用环重复 ~1250 次，环里是 PySide 绑定帧 +
+QtWidgets 布局帧 + Qt6Gui 文字度量 + DWrite。
+
+根因是上一轮给队列卡片 / 看板写的 `_ElidedLabel`：它继承 QLabel，
+`resizeEvent` 里调 `super().setText(elided)`。QLabel 的 sizeHint 跟着文字宽度走，
+setText → sizeHint 变 → 布局重排 → resize → 又 setText，形成互相触发，
+在特定宽度/长文件名下不收敛，栈被吃干。
+
+### 修复
+
+- `qtui/widgets.py` 新增 `ElidedLabel(QWidget)`：尺寸只由字体高度定
+  （sizeHint 宽恒 0），文字在 `paintEvent` 里按当前宽度 `elidedText` 画出；
+  `setText` 只 `update()`，不碰几何；颜色用 `set_color()` 存，绘制时用。
+- `home.QueueRow`、`queue_board.BoardRow` 改用这个控件。
+- 顺带修一个 UI 问题：看板两列原先每帧滚动到底，等待列会把正在跑那一行顶出去；
+  改为等待列贴顶、已完成列贴底（`_Column(anchor=...)`）。
+- check_queue 加回归：长列表滚动条贴顶、长文件名 120 次更新 + 改宽度不崩；
+  全套 8 个检查通过；真实两部队列 59 秒跑通。

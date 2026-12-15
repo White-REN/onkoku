@@ -149,7 +149,7 @@ from qtui.theme import (
     font_mono,
     font_ui,
 )
-from qtui.widgets import StatusCard, Bar, Btn, Card
+from qtui.widgets import ElidedLabel, StatusCard, Bar, Btn, Card
 
 class HomePage(QWidget):
     """工作台整页：一键出片横幅 + 双流水线入口卡片 + 页脚。"""
@@ -436,34 +436,6 @@ class HomePage(QWidget):
 from qtui.textutil import short_reason as _short_reason
 
 
-class _ElidedLabel(QLabel):
-    """文件名太长时中间省略，不把布局撑开。"""
-
-    def __init__(self, text: str = "", parent: QWidget | None = None):
-        super().__init__(parent)
-        self._full = text
-        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
-        self.setMinimumWidth(0)
-
-    def setText(self, text: str) -> None:  # noqa: N802 - Qt 命名
-        self._full = text
-        self._apply()
-
-    def fullText(self) -> str:
-        return self._full
-
-    def resizeEvent(self, event) -> None:
-        super().resizeEvent(event)
-        self._apply()
-
-    def _apply(self) -> None:
-        width = max(0, self.width())
-        elided = self.fontMetrics().elidedText(
-            self._full, Qt.TextElideMode.ElideMiddle, width
-        ) if width else self._full
-        super().setText(elided)
-
-
 class QueueRow(QWidget):
     """队列里的一行：序号 + 文件名 + 状态。"""
 
@@ -481,9 +453,8 @@ class QueueRow(QWidget):
         self._index.setStyleSheet(f"color: {TEXT_3}; background: transparent;")
         row.addWidget(self._index, 0, Qt.AlignmentFlag.AlignVCenter)
 
-        self._name = _ElidedLabel("", self)
+        self._name = ElidedLabel("", self, color=TEXT_2)
         self._name.setFont(font_ui(9))
-        self._name.setStyleSheet(f"color: {TEXT_2}; background: transparent;")
         row.addWidget(self._name, 1, Qt.AlignmentFlag.AlignVCenter)
 
         self._status = QLabel("等待", self)
@@ -525,10 +496,7 @@ class QueueRow(QWidget):
 
         self._status.setText(text)
         self._status.setStyleSheet(f"color: {color}; background: transparent;")
-        self._name.setStyleSheet(
-            f"color: {TEXT if state in ('running', 'done', 'failed') else TEXT_2};"
-            "background: transparent;"
-        )
+        self._name.set_color(TEXT if state in ("running", "done", "failed") else TEXT_2)
 
 
 class QueueCard(Card):

@@ -168,8 +168,9 @@ def main() -> None:
     equal("失败行文案", fail_row._state.text(), "失败")
     check("失败行整行红字",
           all("ff6b6b" in lbl.styleSheet().lower()
-              for lbl in (fail_row._glyph, fail_row._name, fail_row._state, fail_row._sub)),
-          fail_row._name.styleSheet())
+              for lbl in (fail_row._glyph, fail_row._state, fail_row._sub))
+          and fail_row._name.color().lower() == "#ff6b6b",
+          f"name={fail_row._name.color()} state={fail_row._state.styleSheet()}")
     check("失败行带原因", "401" in fail_row._sub.text(), fail_row._sub.text())
 
     win.queue.cancel_remaining()
@@ -183,6 +184,40 @@ def main() -> None:
     win.queue.reset([r"C://fake//solo.mkv"])
     check("单部时仍是日志面板", not jp.log_panel.isHidden() and board.isHidden())
     win.queue.clear()
+
+    # ---- 2c) 长列表：滚动锚点 + 反复更新不崩 ----
+    from qtui.queue_board import QueueBoard
+
+    b2 = QueueBoard()
+    b2.resize(700, 320)
+    b2.show()
+
+    q2 = BatchQueue()
+    long_name = "“投資の神様”バフェット氏 死去 96歳 国内外から追悼 非常に長いファイル名のテスト.mp4"
+    q2.reset([f"C:/v/{long_name}"] + [f"C:/v/ep{i:02d}.mp4" for i in range(2, 12)])
+    q2.start_next()
+    q2.update_progress(50, "翻译 1 / 2")
+    b2.update_queue(q2)
+    app.processEvents()
+    app.processEvents()   # 第一次跑布局，第二次滚动条范围才落定
+
+    bar2 = b2.waiting_column._scroll.verticalScrollBar()
+    check("等待列出现滚动条", bar2.maximum() > 0, f"max={bar2.maximum()}")
+    equal("等待列滚动条贴顶（运行项可见）", bar2.value(), 0)
+
+    # 反复更新 + 改宽度：曾因 QLabel 在 resizeEvent 里 setText 递归到 1.9MB 栈溢出闪退
+    for i in range(120):
+        q2.update_progress(i % 100, "翻译 %d / 100" % i)
+        if i % 20 == 0:
+            b2.resize(500 + (i % 2) * 220, 240 + (i % 3) * 40)
+            app.processEvents()
+
+    q2.mark_running(True)
+    b2.update_queue(q2)
+    app.processEvents()
+    check("长列表反复更新不崩", True)
+    b2.close()
+    b2.deleteLater()
 
     # ---- 3) 横幅按钮的批量文案 ----
     home.set_running(True, batch=True)

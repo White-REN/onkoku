@@ -1285,3 +1285,59 @@ class ModelList(QWidget):
 
         self.selected_changed.emit(index)
 
+
+class ElidedLabel(QWidget):
+    """单行文本控件，超宽时中间省略。
+
+    不用 QLabel：QLabel 的 sizeHint 跟着文字宽度走，在 resizeEvent 里 setText
+    会让「布局 → resize → setText → sizeHint 变 → 布局」互相触发。实测把栈
+    跑满（1.9MB，1250 层 QtWidgets/Qt6Gui/DWrite），直接闪退在白字上。
+
+    这里尺寸只由字体高度定，文字在 paintEvent 里按当前宽度画，setText 只
+    update()，不碰几何。
+    """
+
+    def __init__(self, text: str = "", parent: QWidget | None = None,
+                 color: str = TEXT_2):
+        super().__init__(parent)
+        self._full = text
+        self._color = color
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.setMinimumWidth(0)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+
+    def setText(self, text: str) -> None:  # noqa: N802 - Qt 命名
+        self._full = text or ""
+        self.update()
+
+    def fullText(self) -> str:
+        return self._full
+
+    def set_color(self, color: str) -> None:
+        if color != self._color:
+            self._color = color
+            self.update()
+
+    def color(self) -> str:
+        return self._color
+
+    def sizeHint(self) -> QSize:
+        return QSize(0, self.fontMetrics().height() + 2)
+
+    def minimumSizeHint(self) -> QSize:
+        return QSize(0, self.fontMetrics().height())
+
+    def paintEvent(self, _event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setFont(self.font())
+        painter.setPen(QColor(self._color))
+        fm = self.fontMetrics()
+        elided = fm.elidedText(
+            self._full, Qt.TextElideMode.ElideMiddle, max(0, self.width())
+        )
+        painter.drawText(
+            self.rect(),
+            int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
+            elided,
+        )
