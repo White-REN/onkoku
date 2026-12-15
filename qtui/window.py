@@ -1,7 +1,7 @@
 from pathlib import Path
 import sys
 
-from PySide6.QtCore import QRectF, Qt
+from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
@@ -87,7 +87,12 @@ class _BrandHeader(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         if self._logo_pixmap is not None:
-            painter.drawPixmap(18, 13, self._logo_pixmap)
+            # 原图是宽幅的（约 1.32:1），不是正方形：按 32x32 的槽位居中，
+            # 否则会贴左上角、和右边两行字对不齐。
+            size = self._logo_pixmap.deviceIndependentSize()
+            x = 18 + (32 - size.width()) / 2
+            y = 13 + (32 - size.height()) / 2
+            painter.drawPixmap(QPointF(x, y), self._logo_pixmap)
         else:
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(QColor(ACCENT))
