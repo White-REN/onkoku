@@ -47,7 +47,7 @@ if [ ! -f installer/Onkoku.icns ] || [ "$ICON_SRC" -nt installer/Onkoku.icns ] |
     sips -z 1024 1024 /tmp/onkoku-src.png --out /tmp/onkoku.iconset/icon_512x512@2x.png >/dev/null
 
     iconutil -c icns /tmp/onkoku.iconset -o installer/Onkoku.icns
-    echo "已生成 installer/Onkoku.icns（源：$ICON_SRC）"
+    echo "已生成 installer/Onkoku.icns（源：${ICON_SRC}）"
 else
     echo "沿用现有 installer/Onkoku.icns"
 fi
