@@ -1,0 +1,228 @@
+"""批量队列与完成通知。
+
+队列状态（纯模型）+ 工作台队列卡片 + 拖入多部 + 通知汇总。
+
+不真起子进程：队列的推进由 window 驱动，这里直接操作模型和界面方法，
+只验证「状态对不对、卡片画得对不对、通知内容对不对」。
+"""
+
+from _harness import bootstrap, check, equal, run
+
+
+class FakeMime:
+    def __init__(self, urls):
+        self._urls = list(urls)
+
+    def hasUrls(self) -> bool:
+        return bool(self._urls)
+
+    def urls(self):
+        return list(self._urls)
+
+
+class FakeDropEvent:
+    def __init__(self, urls):
+        self._mime = FakeMime(urls)
+        self.accepted: bool | None = None
+
+    def mimeData(self):
+        return self._mime
+
+    def acceptProposedAction(self) -> None:
+        self.accepted = True
+
+    def ignore(self) -> None:
+        self.accepted = False
+
+
+def main() -> None:
+    import tempfile
+    from pathlib import Path
+
+    from PySide6.QtCore import QUrl
+
+    from qtui.queue import BatchQueue, CANCELLED, DONE, FAILED, PENDING, RUNNING
+
+    # ---- 1) 纯模型 ----
+    q = BatchQueue()
+    q.reset([r"C:\v\a.mkv", r"C:\v\b.mkv", r"C:\v\c.mkv"])
+
+    equal("重置后总数", q.total, 3)
+    check("多部时 multi", q.multi)
+    equal("初始都 pending", q.count(PENDING), 3)
+    check("初始没有 running", not q.running)
+    check("has_pending", q.has_pending())
+
+    first = q.start_next()
+    equal("先跑第一部", first.name, "a.mkv")
+    equal("第一部 running", q.items[0].state, RUNNING)
+    check("running 标记", q.running)
+    check("running 时再 start_next 返回 None", q.start_next() is None)
+
+    q.update_progress(42.0, "翻译 10 / 20")
+    equal("进度写进当前项", q.items[0].percent, 42.0)
+    equal("说明写进当前项", q.items[0].detail, "翻译 10 / 20")
+
+    q.mark_running(True)
+    equal("成功后 done", q.items[0].state, DONE)
+    check("done 后不在 running", not q.running)
+    equal("完成数", q.ok_count, 1)
+
+    second = q.start_next()
+    equal("接着第二部", second.name, "b.mkv")
+    q.mark_running(False, "whisper 崩了")
+    equal("失败后 failed", q.items[1].state, FAILED)
+    equal("失败原因保留", q.items[1].reason, "whisper 崩了")
+    equal("失败计数", q.failed_count, 1)
+
+    third = q.start_next()
+    equal("第三部", third.name, "c.mkv")
+    q.mark_running(False, cancelled=True)
+    equal("取消标 cancelled", q.items[2].state, CANCELLED)
+    equal("取消原因", q.items[2].reason, "已取消")
+    check("没有待处理", not q.has_pending())
+
+    # 取消整批：pending 的都要变 cancelled
+    q.reset([r"C:\v\x.mkv", r"C:\v\y.mkv", r"C:\v\z.mkv"])
+    q.start_next()
+    q.cancel_remaining()
+    equal("取消整批：x 仍在跑", q.items[0].state, RUNNING)
+    equal("取消整批：y 已取消", q.items[1].state, CANCELLED)
+    equal("取消整批：z 已取消", q.items[2].state, CANCELLED)
+
+    # ---- 2) 界面：队列卡片 ----
+    app, win = bootstrap()
+    home = win.pages["home"]
+
+    check("初始队列卡片隐藏", not home._queue_wrap.isVisible())
+
+    win.queue.reset([r"C:\fake\ep01.mkv", r"C:\fake\ep02.mkv", r"C:\fake\ep03.mkv"])
+    check("三部时卡片出现", home._queue_wrap.isVisible())
+    equal("三行", len(home.queue_card._rows), 3)
+    equal("第一行初始状态", home.queue_card._rows[0]._status.text(), "等待")
+
+    win.queue.start_next()
+    win.queue.update_progress(45.2, "翻译 100 / 300")
+    first_status = home.queue_card._rows[0]._status.text()
+    check("运行行显示百分比", "45%" in first_status, first_status)
+    check("运行行显示阶段", "翻译" in first_status, first_status)
+
+    win.queue.mark_running(True)
+    equal("完成行", home.queue_card._rows[0]._status.text(), "完成")
+    win.queue.start_next()
+    win.queue.mark_running(False, "whisper 崩了")
+    failed_status = home.queue_card._rows[1]._status.text()
+    check("失败行有原因", "失败" in failed_status and "崩了" in failed_status, failed_status)
+
+    win.queue.cancel_remaining()
+    equal("剩余行已取消", home.queue_card._rows[2]._status.text(), "已取消")
+    check("全结束后出现清空按钮", home.queue_card._clear_btn.isVisibleTo(home.queue_card))
+
+    # 清空 → 卡片隐藏
+    win.queue.clear()
+    check("清空后卡片隐藏", not home._queue_wrap.isVisible())
+
+    # 单部不显示卡片（保持原来的界面）
+    win.queue.reset([r"C:\fake\only.mkv"])
+    check("单部不显示队列卡片", not home._queue_wrap.isVisible())
+    win.queue.clear()
+
+    # ---- 3) 横幅按钮的批量文案 ----
+    home.set_running(True, batch=True)
+    equal("批量运行文案", home.start_btn.text(), "取消队列")
+    home.set_running(True, batch=False)
+    equal("单部运行文案", home.start_btn.text(), "取消出片")
+    home.set_running(False)
+    equal("结束后文案", home.start_btn.text(), "选择视频并开始")
+
+    # ---- 4) 拖入多部 ----
+    work = Path(tempfile.mkdtemp(prefix="onkoku_queue_drop_"))
+    v1 = work / "a.mkv"
+    v2 = work / "b.mp4"
+    note = work / "note.txt"
+    for f in (v1, v2, note):
+        f.write_bytes(b"\x00" * 8)
+
+    captured = []
+    original = win._start_batch
+    win._start_batch = lambda files: captured.append(list(files))
+
+    try:
+        enter = FakeDropEvent([QUrl.fromLocalFile(str(v1)), QUrl.fromLocalFile(str(v2))])
+        home.dragEnterEvent(enter)
+        drop = FakeDropEvent([QUrl.fromLocalFile(str(v1)), QUrl.fromLocalFile(str(v2))])
+        home.dropEvent(drop)
+        check("多部拖入被接受", bool(enter.accepted) and bool(drop.accepted))
+        equal("拖入两部都进队列", captured[-1] if captured else None, [str(v1), str(v2)])
+
+        # 混着 txt：只取视频
+        before = len(captured)
+        mix = FakeDropEvent([QUrl.fromLocalFile(str(note))])
+        home.dragEnterEvent(mix)
+        check("只有 txt 时拒收", not mix.accepted)
+
+        before = len(captured)
+        mix2 = FakeDropEvent([QUrl.fromLocalFile(str(v1)), QUrl.fromLocalFile(str(note))])
+        home.dragEnterEvent(mix2)
+        home.dropEvent(mix2)
+        equal("混入 txt 只取视频", captured[-1] if len(captured) > before else None, [str(v1)])
+
+        # 运行中拒收
+        before = len(captured)
+        home.set_running(True)
+        busy = FakeDropEvent([QUrl.fromLocalFile(str(v1))])
+        home.dragEnterEvent(busy)
+        home.dropEvent(busy)
+        check("运行中拖入被拒", not busy.accepted)
+        equal("运行中不触发新批次", len(captured), before)
+        home.set_running(False)
+    finally:
+        win._start_batch = original
+
+    # ---- 5) 通知内容 ----
+    sent = []
+    original_notify = win.notifier.notify
+    win.notifier.notify = lambda title, body, ok=True: sent.append((title, body, ok))
+
+    try:
+        # 单部成功
+        win.queue.reset([r"C:\fake\ep01.mkv"])
+        win.queue.start_next()
+        win.queue.mark_running(True)
+        win._notify_batch_done()
+        check("单部成功有通知", sent and sent[-1][2] is True and "完成" in sent[-1][0],
+              sent[-1] if sent else None)
+
+        # 单部失败：标题带失败、正文是原因
+        win.queue.reset([r"C:\fake\ep02.mkv"])
+        win.queue.start_next()
+        win.queue.mark_running(False, "API 密钥无效")
+        win._notify_batch_done()
+        check("单部失败通知", "失败" in sent[-1][0] and "API" in sent[-1][1], sent[-1])
+
+        # 多部有失败：汇总里点名
+        win.queue.reset([r"C:\fake\a.mkv", r"C:\fake\b.mkv"])
+        win.queue.start_next()
+        win.queue.mark_running(True)
+        win.queue.start_next()
+        win.queue.mark_running(False, "boom")
+        win._notify_batch_done()
+        title, body, ok = sent[-1]
+        check("多部汇总标题", "1 部失败" in title, title)
+        check("多部汇总正文点名", "成功 1 部" in body and "b.mkv" in body, body)
+        check("多部有失败时 ok=False", ok is False)
+        # 接线：真实的 finished 信号能否把队列推进并收尾
+        win.queue.reset([r"C://fake//wired.mkv"])
+        win.queue.start_next()
+        win._begin_oneshot_pages(r"C://fake//wired.mkv")
+        win.pages["home"].oneshot.finished.emit(True, "")
+        equal("收到信号后队列项 done", win.queue.items[0].state, DONE)
+        equal("横幅恢复", win.pages["home"].start_btn.text(), "选择视频并开始")
+        check("收尾时发了通知", sent and sent[-1][0] == "出片完成", sent[-1] if sent else None)
+    finally:
+        win.notifier.notify = original_notify
+        win.queue.clear()
+
+
+if __name__ == "__main__":
+    raise SystemExit(run(main))

@@ -2260,3 +2260,34 @@ prompt 里给的事实一条没进它的输出。
 - `tools/split_reply.py` / `tools/append_class.py` / `tools/build_widgets.py`：解析 Gemini 回复的辅助工具
 
 保留：`tools/eval.py`（字幕质量回归，产品开发用）、`check_srt.py`（字幕质量量化）。
+
+## 2026-12-15 2.9.0 批次：批量队列 + 完成通知
+
+### 批量队列（1）
+
+- `qtui/queue.py`：`BatchQueue` 纯状态模型（pending / running / done / failed / cancelled），
+  不碰界面不碰子进程，可单独测
+- 首页文件对话框改 `getOpenFileNames`（多选）；工作台整页接受拖入（多文件，只取视频扩展名，运行中拒收）
+- `QueueCard`：标题行（已处理 / 完成 / 失败 / 已取消 / 等待）+ 每部一行（序号、文件名中间省略、
+  状态）；运行中的行显示「百分比 · 阶段」；最多露 5 行，超出滚动；全部结束后出现「清空」
+- 单部不显示队列卡片——界面保持 2.8.0 原样
+- 一部失败不影响后面的，接着跑下一部；两部之间停 450ms 让人看清上一部结果
+- 横幅按钮在队列模式（两部以上）下文案是「取消队列」，点一下当前子进程 kill + 剩下的标已取消
+- 主窗口：`_start_batch` / `_start_next_queued` / `_advance_queue` / `_cancel_queue` / `_clear_queue`
+
+### 完成通知（2）
+
+- `qtui/notify.py`：`Notifier`，三条通道——托盘气泡（按需创建，不常驻）、
+  任务栏闪烁（`QApplication.alert`，仅窗口不在前台时）、提示音（`winsound.MessageBeep`）
+- 单部：成功「出片完成 · xxx 已生成双语 MKV」，失败带原因
+- 多部：成功「队列跑完了 · N 部全部完成」；有失败时标题点出失败数、正文点名哪几部
+- 取消不发通知
+
+### 检查
+
+新增 `tools/checks/check_queue.py`（52 项）：队列状态流转、卡片行文案、
+清空与单部隐藏、横幅批量文案、拖入多部（含混入 txt、运行中拒收）、
+通知文案、以及 finished 信号 → 队列推进 → 收尾的接线。
+
+实测：两部 65 秒短片排队，第一部 35 秒完成后自动接第二部，63 秒全部完成，
+产物两个、汇总通知一条。

@@ -1,7 +1,7 @@
 from pathlib import Path
 import sys
 
-from PySide6.QtCore import QRectF, Qt
+from PySide6.QtCore import QRectF, QTimer, Qt
 from PySide6.QtGui import QColor, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
@@ -276,15 +276,29 @@ class MainWindow(QMainWindow):
         self.stack.setCurrentIndex(self._page_keys.index(self.current_page or "home"))
 
     def _wire_oneshot(self, home) -> None:
-        """一键出片：横幅按钮跑 main.py --full，进度写回横幅。"""
+        """一键出片：横幅按钮跑 main.py --full，进度写回横幅。
+
+        可以一次选 / 拖多部片：它们进 `self.queue`，按顺序一部部跑。
+        只有一部时队列卡片不显示，界面和单任务一模一样。
+        """
         from PySide6.QtWidgets import QFileDialog
 
         import paths
         from qtui.controller import JobController
+        from qtui.notify import Notifier
         from qtui.pages import parse_oneshot
+        from qtui.queue import BatchQueue
 
         controller = JobController(parse_oneshot, home)
         home.oneshot = controller
+
+        queue = BatchQueue(self)
+        self.queue = queue
+        self.notifier = Notifier(self, app_icon(), self)
+
+        queue.changed.connect(lambda: home.render_queue(queue))
+        home.queue_clear.connect(self._clear_queue)
+        home.files_dropped.connect(self._on_files_dropped)
 
         def on_progress(value: float, text: str) -> None:
             home.progress.set(value)
@@ -296,23 +310,29 @@ class MainWindow(QMainWindow):
             japanese = getattr(home, "status_japanese", None)
             translate = getattr(home, "status_translate", None)
 
-            if japanese is None or translate is None:
-                return
-
-            if value <= 52:
-                japanese.set_status("running", text, min(95.0, value / 52.0 * 95.0))
-            elif value < 88:
-                japanese.set_status("done", "日语字幕完成", 100.0)
-                translate.set_status("running", text, (value - 52.0) / 36.0 * 90.0)
-            else:
-                japanese.set_status("done", "日语字幕完成", 100.0)
-                translate.set_status("running", text, 92.0)
+            if japanese is not None and translate is not None:
+                if value <= 52:
+                    japanese.set_status("running", text, min(95.0, value / 52.0 * 95.0))
+                elif value < 88:
+                    japanese.set_status("done", "日语字幕完成", 100.0)
+                    translate.set_status("running", text, (value - 52.0) / 36.0 * 90.0)
+                else:
+                    japanese.set_status("done", "日语字幕完成", 100.0)
+                    translate.set_status("running", text, 92.0)
 
             self._sync_oneshot_pages(value, text)
 
+            if queue.running:
+                queue.update_progress(value, text)
+
         def on_status(state: str) -> None:
             self._set_job_state("oneshot", state)
-            home.set_running(state == "running")
+
+            if state == "running":
+                home.set_running(True, batch=queue.multi)
+            elif not queue.has_pending():
+                # 队列还有下一部时，按钮保持「取消队列」原样
+                home.set_running(False)
 
         controller.progress.connect(on_progress)
         controller.status.connect(on_status)
@@ -321,28 +341,30 @@ class MainWindow(QMainWindow):
             # 取消不是失败：进度要清、页面要回到可选状态，
             # 否则横幅停在半截进度、02/03 的按钮一直是灰的
             if reason == "已取消":
+                queue.mark_running(False, cancelled=True)
+                queue.cancel_remaining()
+                home.set_running(False)
                 self._reset_oneshot_pages()
                 return
 
             japanese = getattr(home, "status_japanese", None)
             translate = getattr(home, "status_translate", None)
 
-            if japanese is None or translate is None:
-                return
+            if japanese is not None and translate is not None:
+                if ok:
+                    japanese.set_status("done", "日语字幕完成", 100.0)
+                    translate.set_status("done", "双语 MKV 完成", 100.0)
+                else:
+                    # 按阶段归属，不能看进度值：翻译刚启动就失败（模型加载失败、
+                    # API 密钥无效）时进度还是 0，会被错判到识别页那张卡上
+                    failed_phase = getattr(self, "_oneshot_phase", "recognize")
+                    target = japanese if failed_phase in ("recognize", "sentence") else translate
+                    target.set_status("error", self._short_reason(reason) or "失败")
 
-            if ok:
-                japanese.set_status("done", "日语字幕完成", 100.0)
-                translate.set_status("done", "双语 MKV 完成", 100.0)
-            else:
-                # Bar 暴露的是 progress 属性，不是 value()——写错会让
-                # 失败分支自己抛 AttributeError，收尾逻辑整段被跳过
-                # 按阶段归属，不能看进度值：翻译刚启动就失败（模型加载失败、
-                # API 密钥无效）时进度还是 0，会被错判到识别页那张卡上
-                failed_phase = getattr(self, "_oneshot_phase", "recognize")
-                target = japanese if failed_phase in ("recognize", "sentence") else translate
-                target.set_status("error", self._short_reason(reason) or "失败")
+                self._finish_oneshot_pages(ok, reason)
 
-            self._finish_oneshot_pages(ok, reason)
+            queue.mark_running(ok, reason)
+            self._advance_queue()
 
         controller.finished.connect(on_finished)
 
@@ -353,31 +375,165 @@ class MainWindow(QMainWindow):
                 controller.cancel()
                 return
 
+            # 两部之间的空档（没有子进程在跑）点了「取消队列」：把剩下的作废
+            if queue.has_pending():
+                self._cancel_queue()
+                return
+
             # 02 / 03 页可能正在跑各自的任务，同时跑会互相覆盖同一批控件的进度
-            for key in ("japanese", "translate"):
-                page = self.pages.get(key)
+            if not self._other_pages_idle(home):
+                return
 
-                if page is not None and getattr(page, "controller", None) is not None:
-                    if page.controller.busy:
-                        home.progress_status.setText(
-                            "「%s」正在运行，先等它结束或取消" % page.title_text
-                        )
-                        return
-
-            path, _ = QFileDialog.getOpenFileName(
-                home, "选择视频", "",
+            files, _ = QFileDialog.getOpenFileNames(
+                home, "选择视频（可多选）", "",
                 "视频文件 (*.mp4 *.mkv *.avi *.mov *.webm *.flv);;所有文件 (*.*)",
             )
 
-            if not path:
+            if not files:
                 return
 
-            home.progress_status.setText("启动…")
-            home.set_running(True)
-            self._begin_oneshot_pages(path)
-            controller.run("一键出片", paths.script_command("main.py", "--full", path))
+            self._start_batch(files)
 
         home.start_clicked.connect(start)
+
+    # --------------------------------------------------------
+    # 批量队列
+    # --------------------------------------------------------
+
+    def _other_pages_idle(self, home) -> bool:
+        """02 / 03 页有没有在跑自己的任务。在跑就提示并返回 False。"""
+        for key in ("japanese", "translate"):
+            page = self.pages.get(key)
+
+            if page is not None and getattr(page, "controller", None) is not None:
+                if page.controller.busy:
+                    home.progress_status.setText(
+                        "「%s」正在运行，先等它结束或取消" % page.title_text
+                    )
+                    return False
+
+        return True
+
+    def _start_batch(self, files: list[str]) -> None:
+        """把一批视频放进队列，从第一部开始。"""
+        home = self.pages.get("home")
+
+        if home is None or not files:
+            return
+
+        self.queue.reset(files)
+        self._start_next_queued()
+
+    def _on_files_dropped(self, files: list[str]) -> None:
+        """拖进工作台：可能一部，也可能一批。运行中忽略。"""
+        home = self.pages.get("home")
+
+        if home is None or not files or self.queue.running:
+            return
+
+        if not self._other_pages_idle(home):
+            return
+
+        self._start_batch(files)
+
+    def _start_next_queued(self) -> None:
+        import paths
+
+        home = self.pages.get("home")
+
+        if home is None:
+            return
+
+        controller = getattr(home, "oneshot", None)
+
+        if controller is None:
+            return
+
+        item = self.queue.start_next()
+
+        if item is None:
+            self._advance_queue()
+            return
+
+        home.progress_status.setText("启动…")
+        home.set_running(True, batch=self.queue.multi)
+        self._set_job_state("oneshot", "running")
+        self._begin_oneshot_pages(item.path)
+        controller.run("一键出片", paths.script_command("main.py", "--full", item.path))
+
+    def _advance_queue(self) -> None:
+        """一部跑完：还有下一部就接着跑，没有就收尾并通知。"""
+        home = self.pages.get("home")
+
+        if self.queue.has_pending():
+            self._set_job_state("oneshot", "running")
+            # 停半秒，让用户看清上一部的结果再切到下一部
+            QTimer.singleShot(450, self._start_next_queued)
+            return
+
+        if home is not None:
+            home.set_running(False)
+
+        self._notify_batch_done()
+
+    def _cancel_queue(self) -> None:
+        """取消整批：在跑的子进程交给 controller.cancel，剩下的标已取消。"""
+        home = self.pages.get("home")
+        controller = getattr(home, "oneshot", None) if home is not None else None
+
+        if controller is not None and controller.busy:
+            home.set_cancelling()
+            controller.cancel()
+            return
+
+        self.queue.mark_running(False, cancelled=True)
+        self.queue.cancel_remaining()
+
+        if home is not None:
+            home.set_running(False)
+
+        self._set_job_state("oneshot", "cancelled")
+        self._reset_oneshot_pages()
+
+    def _clear_queue(self) -> None:
+        if self.queue.running:
+            return
+
+        self.queue.clear()
+
+    def _notify_batch_done(self) -> None:
+        """跑完了：单部报结果，多部报汇总。取消不发。"""
+        queue = getattr(self, "queue", None)
+        notifier = getattr(self, "notifier", None)
+
+        if queue is None or notifier is None or len(queue) == 0:
+            return
+
+        if len(queue) == 1:
+            item = queue.items[0]
+
+            if item.state == "done":
+                notifier.notify("出片完成", "%s 已生成双语 MKV" % item.name, ok=True)
+            elif item.state == "failed":
+                notifier.notify(
+                    "出片失败",
+                    self._short_reason(item.reason or "未知原因", 80),
+                    ok=False,
+                )
+            return
+
+        ok = queue.ok_count
+        failed = queue.failed_count
+
+        if failed:
+            names = "、".join(item.name for item in queue.failed_items())
+            notifier.notify(
+                "队列跑完了，%d 部失败" % failed,
+                "成功 %d 部；失败：%s" % (ok, names[:80]),
+                ok=False,
+            )
+        else:
+            notifier.notify("队列跑完了", "%d 部全部完成" % ok, ok=True)
 
     # --------------------------------------------------------
     # 一键出片时驱动 02 / 03 两个页面

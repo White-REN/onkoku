@@ -22,6 +22,7 @@ python tools/checks/run_all.py states
 | `check_finish.py` | 成功 / 失败 / 取消三条收尾路径 | 3s |
 | `check_dragdrop.py` | 拖拽接受与拒绝（含文件夹伪装、多文件、运行中拒收） | 3s |
 | `check_api_probe.py` | 测试 API 连接：成功/401/非 JSON/连不上 + 按钮回调 | 5s |
+| `check_queue.py` | 批量队列状态、队列卡片、拖入多部、完成通知文案 | 4s |
 | `check_single_instance.py` | 锁的获取、占用、释放 | 2s |
 | `e2e_oneshot.py` | **手动跑**，真跑一次完整流水线（约 13 分钟） | 13min |
 

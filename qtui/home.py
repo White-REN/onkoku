@@ -1,10 +1,13 @@
 """工作台页面用的组件。"""
 
+from pathlib import Path as _Path
+
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
+    QScrollArea,
     QSizePolicy,
     QVBoxLayout,
     QWidget,
@@ -137,6 +140,7 @@ from PySide6.QtWidgets import (
 from qtui.theme import (
     ACCENT,
     BG,
+    DANGER,
     PAGE_PAD,
     STROKE_SOFT,
     TEXT,
@@ -153,11 +157,14 @@ class HomePage(QWidget):
     start_clicked = Signal()
     japanese_clicked = Signal()
     translate_clicked = Signal()
+    queue_clear = Signal()
+    files_dropped = Signal(list)
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.setStyleSheet(f"background-color: {BG};")
+        self.setAcceptDrops(True)
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -257,6 +264,18 @@ class HomePage(QWidget):
         banner.body.addLayout(status_row)
         root.addWidget(banner)
 
+        # 批量队列卡片：两部以上才出现，单部时保持原来的界面不动
+        self._queue_wrap = QWidget(container)
+        self._queue_wrap.setStyleSheet("background: transparent;")
+        wrap_layout = QVBoxLayout(self._queue_wrap)
+        wrap_layout.setContentsMargins(0, 14, 0, 0)
+        wrap_layout.setSpacing(0)
+        self.queue_card = QueueCard(self._queue_wrap)
+        self.queue_card.clear_clicked.connect(self.queue_clear.emit)
+        wrap_layout.addWidget(self.queue_card)
+        self._queue_wrap.setVisible(False)
+        root.addWidget(self._queue_wrap)
+
         root.addSpacing(14)
 
         # 3) 两张 HomeCard 并排等宽
@@ -329,17 +348,278 @@ class HomePage(QWidget):
 
         root.addLayout(footer)
 
-    def set_running(self, running: bool) -> None:
+    def set_running(self, running: bool, batch: bool = False) -> None:
         """一键出片运行中，横幅按钮变成「取消出片」。
 
         原来按钮一直写着「选择视频并开始」且可点，用户不知道点下去是取消，
         看着就像"任务在跑但按钮还能按"。
+
+        batch=True（队列里不止一部）时文案换成「取消队列」，点一下停掉整批。
         """
         self._running = running
-        self.start_btn.setText("取消出片" if running else "选择视频并开始")
+        self.start_btn.setText(
+            ("取消队列" if batch else "取消出片") if running else "选择视频并开始"
+        )
         self.start_btn.set_state("normal")
+
+    # ------------------------------------------------------------
+    # 批量队列
+    # ------------------------------------------------------------
+
+    def render_queue(self, queue) -> None:
+        """队列有变化就重画那张卡片。空队列 / 单部不显示。"""
+        show = len(queue) > 1
+        self._queue_wrap.setVisible(show)
+
+        if show:
+            self.queue_card.render(queue)
+
+    # ------------------------------------------------------------
+    # 拖入多部视频
+    # ------------------------------------------------------------
+
+    @staticmethod
+    def _video_paths(event) -> list[str]:
+        from qtui.pipeline import DROP_VIDEO_EXTS
+
+        paths: list[str] = []
+
+        if not event.mimeData().hasUrls():
+            return paths
+
+        for url in event.mimeData().urls():
+            if not url.isLocalFile():
+                continue
+            path = _Path(url.toLocalFile())
+            if path.suffix.lower() in DROP_VIDEO_EXTS and path.is_file():
+                paths.append(str(path))
+
+        return paths
+
+    def dragEnterEvent(self, event) -> None:
+        if self._running:
+            event.ignore()
+            return
+
+        if self._video_paths(event):
+            event.acceptProposedAction()
+        else:
+            event.ignore()
+
+    def dragMoveEvent(self, event) -> None:
+        self.dragEnterEvent(event)
+
+    def dropEvent(self, event) -> None:
+        if self._running:
+            event.ignore()
+            return
+
+        paths = self._video_paths(event)
+
+        if not paths:
+            event.ignore()
+            return
+
+        event.acceptProposedAction()
+        self.files_dropped.emit(paths)
 
     def set_cancelling(self) -> None:
         """点了取消、进程还没退干净：按钮先失效，避免连点堆一串 cancel。"""
         self.start_btn.setText("正在取消…")
         self.start_btn.set_state("disabled")
+
+
+# ------------------------------------------------------------
+# 批量队列卡片
+# ------------------------------------------------------------
+
+from qtui.textutil import short_reason as _short_reason
+
+
+class _ElidedLabel(QLabel):
+    """文件名太长时中间省略，不把布局撑开。"""
+
+    def __init__(self, text: str = "", parent: QWidget | None = None):
+        super().__init__(parent)
+        self._full = text
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        self.setMinimumWidth(0)
+
+    def setText(self, text: str) -> None:  # noqa: N802 - Qt 命名
+        self._full = text
+        self._apply()
+
+    def fullText(self) -> str:
+        return self._full
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._apply()
+
+    def _apply(self) -> None:
+        width = max(0, self.width())
+        elided = self.fontMetrics().elidedText(
+            self._full, Qt.TextElideMode.ElideMiddle, width
+        ) if width else self._full
+        super().setText(elided)
+
+
+class QueueRow(QWidget):
+    """队列里的一行：序号 + 文件名 + 状态。"""
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setStyleSheet("background: transparent;")
+
+        row = QHBoxLayout(self)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(10)
+
+        self._index = QLabel("01", self)
+        self._index.setFont(font_mono(8))
+        self._index.setFixedWidth(16)
+        self._index.setStyleSheet(f"color: {TEXT_3}; background: transparent;")
+        row.addWidget(self._index, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        self._name = _ElidedLabel("", self)
+        self._name.setFont(font_ui(9))
+        self._name.setStyleSheet(f"color: {TEXT_2}; background: transparent;")
+        row.addWidget(self._name, 1, Qt.AlignmentFlag.AlignVCenter)
+
+        self._status = QLabel("等待", self)
+        self._status.setFont(font_mono(8))
+        self._status.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        self._status.setStyleSheet(f"color: {TEXT_3}; background: transparent;")
+        row.addWidget(self._status, 0, Qt.AlignmentFlag.AlignVCenter)
+
+    def update_item(self, index: int, item) -> None:
+        self._index.setText(f"{index + 1:02d}")
+        self._name.setText(item.name)
+        self._name.setToolTip(item.path)
+
+        state = item.state
+
+        if state == "running":
+            pct = int(round(item.percent))
+            detail = item.detail or "处理中…"
+            text = f"{pct}% · {detail}" if pct else detail
+            color = ACCENT
+            self._status.setToolTip(detail)
+        elif state == "failed":
+            reason = _short_reason(item.reason or "", 28)
+            text = f"失败 · {reason}" if reason else "失败"
+            color = DANGER
+            self._status.setToolTip(item.reason or "")
+        elif state == "done":
+            text = "完成"
+            color = ACCENT
+            self._status.setToolTip("")
+        elif state == "cancelled":
+            text = "已取消"
+            color = TEXT_3
+            self._status.setToolTip("")
+        else:
+            text = "等待"
+            color = TEXT_3
+            self._status.setToolTip("")
+
+        self._status.setText(text)
+        self._status.setStyleSheet(f"color: {color}; background: transparent;")
+        self._name.setStyleSheet(
+            f"color: {TEXT if state in ('running', 'done', 'failed') else TEXT_2};"
+            "background: transparent;"
+        )
+
+
+class QueueCard(Card):
+    """队列卡片：标题行（进度计数 + 清空）+ 若干行。"""
+
+    clear_clicked = Signal()
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.body.setContentsMargins(16, 12, 16, 12)
+        self.body.setSpacing(0)
+
+        header = QHBoxLayout()
+        header.setContentsMargins(0, 0, 0, 0)
+        header.setSpacing(10)
+
+        title = QLabel("队列", self)
+        title.setFont(font_ui(10, bold=True))
+        title.setStyleSheet(f"color: {TEXT}; background: transparent;")
+        header.addWidget(title, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        self._count = QLabel("", self)
+        self._count.setFont(font_mono(8))
+        self._count.setStyleSheet(f"color: {TEXT_3}; background: transparent;")
+        header.addWidget(self._count, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        header.addStretch(1)
+
+        self._clear_btn = Btn("清空", style="standard", height=24, padx=10, parent=self)
+        self._clear_btn.clicked.connect(self.clear_clicked.emit)
+        self._clear_btn.setVisible(False)
+        header.addWidget(self._clear_btn, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        self.body.addLayout(header)
+        self.body.addSpacing(8)
+
+        self._scroll = QScrollArea(self)
+        self._scroll.setWidgetResizable(True)
+        self._scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self._scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self._scroll.setStyleSheet(
+            "QScrollArea { background: transparent; border: none; }"
+        )
+
+        self._inner = QWidget(self._scroll)
+        self._inner.setStyleSheet("background: transparent;")
+        self._rows_layout = QVBoxLayout(self._inner)
+        self._rows_layout.setContentsMargins(0, 0, 4, 0)
+        self._rows_layout.setSpacing(8)
+        self._rows_layout.addStretch(1)
+        self._scroll.setWidget(self._inner)
+        self.body.addWidget(self._scroll)
+
+        self._rows: list[QueueRow] = []
+
+    def _ensure_rows(self, count: int) -> None:
+        while len(self._rows) < count:
+            row = QueueRow(self._inner)
+            self._rows_layout.insertWidget(len(self._rows), row)
+            self._rows.append(row)
+
+        while len(self._rows) > count:
+            row = self._rows.pop()
+            self._rows_layout.removeWidget(row)
+            row.setParent(None)
+            row.deleteLater()
+
+    def render(self, queue) -> None:
+        items = queue.items
+        self._ensure_rows(len(items))
+
+        for index, item in enumerate(items):
+            self._rows[index].update_item(index, item)
+
+        parts = [f"已处理 {queue.count('done', 'failed', 'cancelled')} / {queue.total}"]
+        if queue.ok_count:
+            parts.append(f"完成 {queue.ok_count}")
+        if queue.failed_count:
+            parts.append(f"失败 {queue.failed_count}")
+        if queue.cancelled_count:
+            parts.append(f"已取消 {queue.cancelled_count}")
+        parts.append(f"等待 {queue.count('pending')}")
+        self._count.setText("  ·  ".join(parts))
+
+        self._clear_btn.setVisible(not queue.running and not queue.has_pending())
+
+        # 最多露出 5 行，更多就滚动；高度按实际行高算，别按估的留空
+        visible = min(len(items), 5)
+        row_h = self._rows[0].sizeHint().height() if self._rows else 22
+        spacing = self._rows_layout.spacing()
+        self._scroll.setFixedHeight(
+            visible * row_h + max(0, visible - 1) * spacing + 4
+        )
