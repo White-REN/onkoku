@@ -24,6 +24,7 @@ from qtui.theme import (
     font_mono,
     font_ui,
 )
+from qtui.queue_board import QueueBoard
 from qtui.widgets import SectionHeading, Bar, Btn, Card, LogPanel, StageRow
 
 DROP_VIDEO_EXTS = {".mp4", ".mkv", ".avi", ".mov", ".webm", ".flv"}
@@ -232,10 +233,14 @@ class PipelinePage(QWidget):
 
         root.addLayout(action_row)
 
-        # 6) 日志区
+        # 6) 日志 / 队列看板：批量时 OUTPUT 区换成双栏队列，单任务还是日志
         root.addSpacing(18)
         self.log_panel = LogPanel("OUTPUT", parent=container)
         root.addWidget(self.log_panel)
+
+        self.queue_board = QueueBoard(container)
+        self.queue_board.setVisible(False)
+        root.addWidget(self.queue_board)
 
         # 7) 底部弹性空白
         root.addStretch(1)
@@ -354,6 +359,15 @@ class PipelinePage(QWidget):
             self.primary_button.set_state("disabled")
         else:
             self.primary_button.set_state("normal" if self._has_file else "disabled")
+
+    def show_queue(self, queue) -> None:
+        """批量（队列里超过一部）时把 OUTPUT 区换成队列看板，否则露出日志。"""
+        batch = len(queue) > 1
+        self.log_panel.setVisible(not batch)
+        self.queue_board.setVisible(batch)
+
+        if batch:
+            self.queue_board.update_queue(queue)
 
     def set_cancelling(self) -> None:
         """点了取消、进程还没退干净：按钮先失效，避免连点。"""

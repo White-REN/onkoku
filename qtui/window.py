@@ -296,7 +296,17 @@ class MainWindow(QMainWindow):
         self.queue = queue
         self.notifier = Notifier(self, app_icon(), self)
 
-        queue.changed.connect(lambda: home.render_queue(queue))
+        def on_queue_changed() -> None:
+            """队列一变：工作台卡片 + 02 / 03 页的 OUTPUT 看板一起刷新。"""
+            home.render_queue(queue)
+
+            for key in ("japanese", "translate"):
+                page = self.pages.get(key)
+
+                if page is not None and hasattr(page, "show_queue"):
+                    page.show_queue(queue)
+
+        queue.changed.connect(on_queue_changed)
         home.queue_clear.connect(self._clear_queue)
         home.files_dropped.connect(self._on_files_dropped)
 

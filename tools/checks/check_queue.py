@@ -127,6 +127,63 @@ def main() -> None:
     check("单部不显示队列卡片", not home._queue_wrap.isVisible())
     win.queue.clear()
 
+    # ---- 2b) 02 / 03 页的 OUTPUT 看板 ----
+    jp = win.pages["japanese"]
+    tr = win.pages["translate"]
+    board = jp.queue_board
+
+    check("空队列时看板隐藏、日志可见", board.isHidden() and not jp.log_panel.isHidden())
+
+    win.queue.reset([r"C://fake//q1.mkv", r"C://fake//q2.mkv", r"C://fake//q3.mkv"])
+    check("批量时 02 看板出现、日志隐藏",
+          not board.isHidden() and jp.log_panel.isHidden())
+    check("批量时 03 看板出现、日志隐藏",
+          not tr.queue_board.isHidden() and tr.log_panel.isHidden())
+    check("03 看板与 02 同步渲染", len(tr.queue_board.waiting_column._rows) == 3)
+
+    equal("等待列三行", len(board.waiting_column._rows), 3)
+    equal("已完成列零行", len(board.finished_column._rows), 0)
+    check("已完成空状态提示可见", not board.finished_column._empty.isHidden())
+    equal("等待列第一行状态", board.waiting_column._rows[0]._state.text(), "等待")
+
+    win.queue.start_next()
+    win.queue.update_progress(45.0, "翻译 100 / 300")
+    first = board.waiting_column._rows[0]
+    equal("运行行百分比", first._state.text(), "45%")
+    check("运行行有进度条", not first._bar.isHidden())
+    check("运行行有阶段说明", not first._sub.isHidden() and "翻译" in first._sub.text(),
+          first._sub.text())
+
+    win.queue.mark_running(True)
+    equal("完成后已完成列一行", len(board.finished_column._rows), 1)
+    done_row = board.finished_column._rows[0]
+    equal("完成行文案", done_row._state.text(), "完成")
+    check("完成行用强调色", "d9ff64" in done_row._state.styleSheet().lower(),
+          done_row._state.styleSheet())
+    equal("等待列剩两行", len(board.waiting_column._rows), 2)
+
+    win.queue.start_next()
+    win.queue.mark_running(False, "HTTP 401 invalid api key")
+    fail_row = board.finished_column._rows[1]
+    equal("失败行文案", fail_row._state.text(), "失败")
+    check("失败行整行红字",
+          all("ff6b6b" in lbl.styleSheet().lower()
+              for lbl in (fail_row._glyph, fail_row._name, fail_row._state, fail_row._sub)),
+          fail_row._name.styleSheet())
+    check("失败行带原因", "401" in fail_row._sub.text(), fail_row._sub.text())
+
+    win.queue.cancel_remaining()
+    equal("取消行进已完成列", len(board.finished_column._rows), 3)
+    equal("取消行文案", board.finished_column._rows[2]._state.text(), "已取消")
+    equal("看板汇总", board._summary.text(), "已处理 3 / 3")
+
+    win.queue.clear()
+    check("清空后看板让位给日志", board.isHidden() and not jp.log_panel.isHidden())
+
+    win.queue.reset([r"C://fake//solo.mkv"])
+    check("单部时仍是日志面板", not jp.log_panel.isHidden() and board.isHidden())
+    win.queue.clear()
+
     # ---- 3) 横幅按钮的批量文案 ----
     home.set_running(True, batch=True)
     equal("批量运行文案", home.start_btn.text(), "取消队列")
