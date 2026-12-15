@@ -2656,3 +2656,138 @@ prompt 里给的事实一条没进它的输出。
 - README 目录结构加了这一行的入口
 
 以后 mac 交接 = 推代码 + 打 tag。只有用户明确要求时才生成离线包。
+
+## 2026-12-15 更正：mac 分支是下游，不往回并
+
+早上看到 `origin/mac` 有 8 个提交，没问就合进了本地 main 并跑了检查。
+用户指出方向错了：**main 只做 Windows 开发；mac 侧在 Windows 做完后才拉仓库二次开发**，
+`origin/mac` 是下游分支，不该主动合回 main。
+
+已处理：
+- 合并只在本地（未推送），`git reset --hard 27ee31a` 回退；`origin/mac` 原样不动
+- 工作区里 mac 侧解压出的未跟踪文件原样放回
+- 项目记忆里的同步规则改成单向，并写明「用户没让合就不合」
+
+## 2026-12-15 清掉仓库里的非产品文件
+
+用户指出 `gemini_bridge.py` 与项目无关。盘点后从仓库移除 6 个（本地文件保留，加进 .gitignore）：
+- `gemini_bridge.py` / `gemini-bridge.cmd`：Gemini 桥接
+- `AGENTS.md`：与 Gemini 协作的 agent 协议
+- `tools/split_reply.py` / `tools/append_class.py` / `tools/build_widgets.py`：解析 Gemini 回复的辅助工具
+
+保留：`tools/eval.py`（字幕质量回归，产品开发用）、`check_srt.py`（字幕质量量化）。
+
+## 2026-12-15 2.9.0 批次：批量队列 + 完成通知
+
+### 批量队列（1）
+
+- `qtui/queue.py`：`BatchQueue` 纯状态模型（pending / running / done / failed / cancelled），
+  不碰界面不碰子进程，可单独测
+- 首页文件对话框改 `getOpenFileNames`（多选）；工作台整页接受拖入（多文件，只取视频扩展名，运行中拒收）
+- `QueueCard`：标题行（已处理 / 完成 / 失败 / 已取消 / 等待）+ 每部一行（序号、文件名中间省略、
+  状态）；运行中的行显示「百分比 · 阶段」；最多露 5 行，超出滚动；全部结束后出现「清空」
+- 单部不显示队列卡片——界面保持 2.8.0 原样
+- 一部失败不影响后面的，接着跑下一部；两部之间停 450ms 让人看清上一部结果
+- 横幅按钮在队列模式（两部以上）下文案是「取消队列」，点一下当前子进程 kill + 剩下的标已取消
+- 主窗口：`_start_batch` / `_start_next_queued` / `_advance_queue` / `_cancel_queue` / `_clear_queue`
+
+### 完成通知（2）
+
+- `qtui/notify.py`：`Notifier`，三条通道——托盘气泡（按需创建，不常驻）、
+  任务栏闪烁（`QApplication.alert`，仅窗口不在前台时）、提示音（`winsound.MessageBeep`）
+- 单部：成功「出片完成 · xxx 已生成双语 MKV」，失败带原因
+- 多部：成功「队列跑完了 · N 部全部完成」；有失败时标题点出失败数、正文点名哪几部
+- 取消不发通知
+
+### 检查
+
+新增 `tools/checks/check_queue.py`（52 项）：队列状态流转、卡片行文案、
+清空与单部隐藏、横幅批量文案、拖入多部（含混入 txt、运行中拒收）、
+通知文案、以及 finished 信号 → 队列推进 → 收尾的接线。
+
+实测：两部 65 秒短片排队，第一部 35 秒完成后自动接第二部，63 秒全部完成，
+产物两个、汇总通知一条。
+
+## 2026-12-15 批量时 02 / 03 页 OUTPUT 改成双栏队列看板
+
+用户反馈：批量跑起来必须一眼看出进度，02/03 的 OUTPUT 日志区在批量时改成队列状态。
+
+- 新增 `qtui/queue_board.py`：
+  - 左栏「等待队列」：正在跑的那部排最上面（▶ 强调色 + 百分比 + 阶段说明 + 进度条），
+    后面是 pending（· 等待）；空时显示「没有等待中的任务」
+  - 右栏「已完成」：按完成顺序；✓ 完成（ACCENT）/ ✕ 失败（整行 DANGER 红字 + 原因）/
+    — 已取消（灰）；空时显示「还没有跑完的」
+  - 标题行 OUTPUT / 队列，右侧「已处理 n / 总数」
+  - 每栏带数量、独立滚动，长文件名中间省略
+- `PipelinePage.show_queue(queue)`：队列超过一部时显示看板并隐藏日志面板；单部/空队列恢复日志
+- `window._wire_oneshot` 的 `queue.changed` 同时刷新工作台卡片和 02/03 看板
+- `check_queue.py` 加 20 项看板断言（结构、颜色、失败红字、空状态、单部让位日志），共 77 项
+
+## 2026-12-15 闪退：ElidedLabel 在 resizeEvent 里 setText 递归到栈溢出
+
+### 现象
+
+用户 16:20:53 启动 2.9.0，约 8 秒后 GUI 崩溃（DWrite.dll，x c00000fd 栈溢出），
+子进程 main.py / transcribe 成了孤儿继续跑（已清理）。
+
+### 定位
+
+`%LOCALAPPDATA%\CrashDumps\Onkoku.exe.<pid>.dmp` 用 minidump 解析：
+崩溃线程栈占满 1.92MB，同一个调用环重复 ~1250 次，环里是 PySide 绑定帧 +
+QtWidgets 布局帧 + Qt6Gui 文字度量 + DWrite。
+
+根因是上一轮给队列卡片 / 看板写的 `_ElidedLabel`：它继承 QLabel，
+`resizeEvent` 里调 `super().setText(elided)`。QLabel 的 sizeHint 跟着文字宽度走，
+setText → sizeHint 变 → 布局重排 → resize → 又 setText，形成互相触发，
+在特定宽度/长文件名下不收敛，栈被吃干。
+
+### 修复
+
+- `qtui/widgets.py` 新增 `ElidedLabel(QWidget)`：尺寸只由字体高度定
+  （sizeHint 宽恒 0），文字在 `paintEvent` 里按当前宽度 `elidedText` 画出；
+  `setText` 只 `update()`，不碰几何；颜色用 `set_color()` 存，绘制时用。
+- `home.QueueRow`、`queue_board.BoardRow` 改用这个控件。
+- 顺带修一个 UI 问题：看板两列原先每帧滚动到底，等待列会把正在跑那一行顶出去；
+  改为等待列贴顶、已完成列贴底（`_Column(anchor=...)`）。
+- check_queue 加回归：长列表滚动条贴顶、长文件名 120 次更新 + 改宽度不崩；
+  全套 8 个检查通过；真实两部队列 59 秒跑通。
+
+## 2026-12-15 批量时的进度显示重排
+
+用户要求三件事：
+1. **横幅进度条改成整批总进度**：`on_progress` 里 `overall = (已完成部数 + 当前部进度/100) / 总数 * 100`；
+   文字变成「第 2 / 3 部 · 翻译 340 / 1105」，单部时保持原样（无前缀）
+2. **队列卡片顶掉底部两张状态卡**：单任务时底部是 StatusCard×2（阶段进度），
+   批量时整块换成 QueueCard；`render_queue` 按 `len(queue) > 1` 切换两者可见性；
+   队列卡片从横幅下方挪到了页面底部
+3. **02 / 03 进度各管各的**：横幅用总进度，但传给 `_sync_oneshot_pages` 的仍是当前这一部的
+   流水线进度，02 只走识别段（0~52 映射 0~100），03 只走翻译+封装段（56~100）；
+   批量时两页的文字前加「第 n/N 部 · 」
+
+检查：`check_queue.py` 95 项（新增总进度/单部无前缀/两页拆分/状态卡被顶掉等断言）。
+
+## 2026-12-15 02 / 03 页看板按阶段拆开
+
+用户反馈「还是没拆开，语音识别时翻译那边还是显示语音识别而不是等待」。
+
+上一轮只拆了页面进度条，OUTPUT 看板两页共用同一份全局投影：03 页（翻译）在识别阶段
+那一行仍写着「语音识别…」；02 页在翻译阶段仍显示运行中。
+
+改法：`QueueBoard.update_queue(queue, stage)` 按页面投影
+- `stage="subtitle"`（02 页）：识别/断句段 → 运行行（0~52 映射 0~100%）；
+  翻译段开始后这一部在 02 视角算「已完成」（✓ 进已完成列）
+- `stage="translate"`（03 页）：识别/断句段 → 全部显示「等待」（含当前这部）；
+  翻译段才出现运行行，百分比按 (v-56)/32，封装段 90~99
+- `stage="all"`：原样（保留）
+`PipelinePage.queue_stage`（子类覆盖）+ 页面进度条映射不变。
+汇总「已处理 n / N」按本页投影的已完成列算。
+
+check_queue 101 项；全套 8 个检查通过；截图核对两页。
+
+## 2026-12-15 取消后已完成的保持「已完成」；进度条改线性
+
+- 02 页看板投影：`cancelled` / `failed` 的项如果当时已跨过字幕阶段（percent ≥ 56），
+  仍按「完成」显示（● 完成）；03 页该部照旧显示已取消 / 失败
+- `Bar` 动画：OutCubic 420ms → Linear 600ms。子进程约一秒报一次进度，
+  OutCubic 快起慢收会一跳一停；匀速 + 稍长过渡更顺
+- check_queue 110 项（新增取消/失败后 02 仍显示完成、03 照旧、进度条缓动与时长断言）

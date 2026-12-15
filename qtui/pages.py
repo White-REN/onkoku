@@ -245,6 +245,7 @@ class _JobPage(PipelinePage):
 
 class JapanesePage(_JobPage):
     title_text = "日语字幕"
+    queue_stage = "subtitle"
 
     def __init__(self, parent=None):
         super().__init__(
@@ -282,6 +283,7 @@ class JapanesePage(_JobPage):
 
 class TranslatePage(_JobPage):
     title_text = "字幕翻译"
+    queue_stage = "translate"
 
     def __init__(self, parent=None):
         super().__init__(

@@ -31,3 +31,12 @@ eval_cache/
 
 # 交接包自带的历史包，不进仓库
 onkoku-history.bundle
+
+# 本机开发辅助：Gemini 桥接、回复拆分工具有关
+gemini_bridge.py
+gemini_bridge.py.bak
+gemini-bridge.cmd
+AGENTS.md
+tools/split_reply.py
+tools/append_class.py
+tools/build_widgets.py
