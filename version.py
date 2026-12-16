@@ -9,4 +9,4 @@
 - `build.py` 传给 ISCC：`/DAppVersion=2.7.0`，覆盖 iss 里的默认值
 """
 
-APP_VERSION = "2.9.1"
+APP_VERSION = "2.10.0"

@@ -28,6 +28,10 @@ def defaults() -> dict:
         "appearance": {
             "glossary": "",
         },
+        "output": {
+            # 出片后额外写的外挂字幕：off / bilingual / zh / ja
+            "subtitle": "bilingual",
+        },
     }
 
 

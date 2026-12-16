@@ -8,6 +8,7 @@ import json
 
 import paths
 import models_setup
+import subs_export
 
 ROOT = paths.RESOURCE_DIR
 
@@ -517,6 +518,13 @@ def generate_japanese_subtitle(input_video, mux=True):
     print(f"日语字幕文件：")
     print(ja_mkv_file)
 
+    if mux:
+        # 02 页独立跑的时候也带外挂字幕；选「关闭」就不写
+        if subs_export.current_mode() != "off":
+            subs_export.export_external(
+                ja_mkv_file.parent, input_video.stem, "ja", ja=srt_file,
+            )
+
     # --------------------------------------------------------
     # Cleanup
     # --------------------------------------------------------
@@ -599,6 +607,11 @@ def full_pipeline(input_video):
         print()
         print("双语文件：")
         print(output_file)
+
+        subs_export.export_external(
+            output_file.parent, input_video.stem, subs_export.current_mode(),
+            ja=ja_srt, zh=zh_srt, merged=merged_srt,
+        )
 
     finally:
         if translate_dir is not None:
@@ -815,6 +828,22 @@ def translate_subtitle(input_mkv, srt_file=None, mux=True):
         print()
         print("日中双语文件：")
         print(output_file)
+
+        mode = subs_export.current_mode()
+
+        if mode != "off":
+            base_stem = output_file.name[:-len(".ja.zh.mkv")]
+
+            def _make_merged(base_stem=base_stem):
+                import bilingual
+                merged = TEMP_DIR / f"{base_stem}.bilingual.srt"
+                bilingual.build(Path(srt_file), Path(zh_srt_file), merged)
+                return merged
+
+            subs_export.export_external(
+                output_file.parent, base_stem, mode,
+                ja=srt_file, zh=zh_srt_file, make_merged=_make_merged,
+            )
 
         ok = True
 

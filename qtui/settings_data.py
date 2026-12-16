@@ -132,6 +132,7 @@ def wire_settings_page(page) -> None:
     """把设置页接到真实数据上。"""
     _wire_glossary(page)
     _wire_engine(page)
+    _wire_output(page)
 
     card = getattr(page, "model", None)
 
@@ -139,6 +140,31 @@ def wire_settings_page(page) -> None:
         fill_models(card)
 
     _probe_hardware(page)
+
+
+# ------------------------------------------------------------
+# 外挂字幕：四选一分段器，改动立即落盘
+# ------------------------------------------------------------
+
+OUTPUT_MODES = ("off", "bilingual", "zh", "ja")
+
+
+def _wire_output(page) -> None:
+    card = getattr(page, "output", None)
+
+    if card is None or not hasattr(card, "segmented"):
+        return
+
+    saved = config.read().get("output", {}).get("subtitle", "bilingual")
+    index = OUTPUT_MODES.index(saved) if saved in OUTPUT_MODES else 1
+
+    card.segmented.set_index(index)
+
+    def on_changed(value: int) -> None:
+        if 0 <= value < len(OUTPUT_MODES):
+            config.update("output", subtitle=OUTPUT_MODES[value])
+
+    card.segmented.changed.connect(on_changed)
 
 
 # ------------------------------------------------------------

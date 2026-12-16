@@ -2383,3 +2383,30 @@ check_queue 101 项；全套 8 个检查通过；截图核对两页。
 - 安装包：`Onkoku-2.9.0-Setup.exe`，904.5 MB，
   SHA256 `285af16523d109f7fbbaf607535b722cf73be2b44871f867f5e9aad4552a65e8`
 - GitHub 连接器没有建 Release / 传附件的工具，Release 仍需网页上传
+
+## 2026-12-16 2.10.0：续传提示（3）+ 外挂字幕（4）
+
+### 续传提示
+
+- 新 `qtui/resume.py`：纯读临时目录，不动后端续跑逻辑
+  - 识别中：`temp/transcribe/whisper/job.json` 签名 input 匹配 → 数有效 window_XXX.json，提示「识别 done / total 个片段」
+  - 翻译中：`temp/translate/<stem>.zh.srt` 有内容 → 条数（-->) 对照 ja.srt，提示「翻译 done / total 条」
+  - `discard_resume(path)`：只清这部片的 zh.srt / ja.srt / whisper 窗口缓存（job.json 指向别的片不动）
+- `ResumeDialog`：深色弹窗，列每部片进度；按钮 取消 / 从头重来 / 继续上次（默认）
+- `window._start_batch` 先走 `_apply_resume_choice`：无进度直接跑；有进度弹窗；
+  取消 → 不启动；重来 → 清缓存再启动；继续 → 原样启动（后端自动续）
+
+### 外挂字幕
+
+- 新 `subs_export.py`：`current_mode()` 读配置 `output.subtitle`（off/bilingual/zh/ja，默认 bilingual）；
+  `export_external()` 按模式拷贝到视频同目录：`片名.ja.zh.srt` / `片名.zh.srt` / `片名.ja.srt`；
+  双语文件不在时可用 `make_merged` 现合成（03 页用）；失败只打印不影响成片
+- `main.py`：02 页（日语字幕封装）非关闭时写 ja.srt；一键出片按模式导出（ja/zh/merged 都在手边）；
+  03 页（翻译封装）按模式导出，双语时用 bilingual.build 现合成
+- 设置页新增 OUTPUT 段：`外挂字幕` Segmented（关闭 / 双语 / 纯中文 / 纯日文），改即落盘
+- `qtui/config.py` 默认值加 `output.subtitle = "bilingual"`
+
+### 检查
+
+新增 `check_resume.py`（24 项）与 `check_export.py`（23 项）；全套 10 个检查通过。
+真实一键出片验证：`测试片.ja.zh.srt`（1.3KB）落到视频同目录，日志打印「外挂字幕：…」。

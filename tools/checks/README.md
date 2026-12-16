@@ -24,6 +24,8 @@ python tools/checks/run_all.py states
 | `check_api_probe.py` | 测试 API 连接：成功/401/非 JSON/连不上 + 按钮回调 | 5s |
 | `check_queue.py` | 批量队列状态、队列卡片、拖入多部、完成通知文案 | 4s |
 | `check_single_instance.py` | 锁的获取、占用、释放 | 2s |
+| `check_resume.py` | 续传检测（识别/翻译）、弹窗三选、从头重来清缓存 | 3s |
+| `check_export.py` | 外挂字幕导出（三种格式/文件名/现合双语）、设置页 OUTPUT 分段器落盘 | 3s |
 | `e2e_oneshot.py` | **手动跑**，真跑一次完整流水线（约 13 分钟） | 13min |
 
 ## 两个设计约束

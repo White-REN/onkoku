@@ -27,6 +27,8 @@ CHECKS = [
     "check_api_probe.py",
     "check_queue.py",
     "check_single_instance.py",
+    "check_resume.py",
+    "check_export.py",
 ]
 
 

@@ -531,6 +531,45 @@ def build_glossary_card(parent: QWidget | None = None) -> Card:
     return card
 
 
+def build_output_card(parent: QWidget | None = None) -> Card:
+    """外挂字幕导出选项：出片后在视频同目录额外写一份 .srt。"""
+    card = Card(parent)
+    card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+    card.body.setContentsMargins(14, 12, 14, 12)
+    card.body.setSpacing(0)
+
+    row = QHBoxLayout()
+    row.setContentsMargins(0, 0, 0, 0)
+    row.setSpacing(12)
+
+    info = QVBoxLayout()
+    info.setContentsMargins(0, 0, 0, 0)
+    info.setSpacing(3)
+
+    title = QLabel("外挂字幕", card)
+    title.setFont(font_ui(10))
+    title.setStyleSheet(f"color: {TEXT}; background: transparent;")
+    info.addWidget(title)
+
+    hint = QLabel(
+        "出片后在视频同目录写出 .srt：双语 = xxx.ja.zh.srt · 纯中文 = xxx.zh.srt · 纯日文 = xxx.ja.srt",
+        card,
+    )
+    hint.setFont(font_ui(8))
+    hint.setWordWrap(True)
+    hint.setStyleSheet(f"color: {TEXT_3}; background: transparent;")
+    info.addWidget(hint)
+
+    row.addLayout(info, 1)
+
+    card.segmented = Segmented(["关闭", "双语", "纯中文", "纯日文"], 1, parent=card)
+    card.segmented.setFixedWidth(250)
+    row.addWidget(card.segmented, 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+
+    card.body.addLayout(row)
+    return card
+
+
 class SettingsPage(QWidget):
     """设置页：硬件信息、翻译引擎与模型管理、专有名词词表。"""
 
@@ -621,6 +660,7 @@ class SettingsPage(QWidget):
         sections = [
             ("HARDWARE", build_hardware_card, "hardware"),
             ("MODEL", build_model_card, "model"),
+            ("OUTPUT", build_output_card, "output"),
             ("GLOSSARY", build_glossary_card, "glossary"),
         ]
 

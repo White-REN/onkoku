@@ -444,8 +444,34 @@ class MainWindow(QMainWindow):
         if home is None or not files:
             return
 
-        self.queue.reset(files)
+        chosen = self._apply_resume_choice(files)
+
+        if chosen is None:
+            return
+
+        self.queue.reset(chosen)
         self._start_next_queued()
+
+    def _apply_resume_choice(self, files: list[str]) -> list[str] | None:
+        """选中的文件里有上次没跑完的，先问：继续上次 / 从头重来 / 取消。"""
+        from qtui.resume import ResumeDialog, discard_resume, inspect_files
+
+        infos = inspect_files(files)
+
+        if not infos:
+            return files
+
+        dialog = ResumeDialog(infos, self)
+        dialog.exec()
+
+        if dialog.choice == "cancel":
+            return None
+
+        if dialog.choice == "restart":
+            for info in infos:
+                discard_resume(info.path)
+
+        return files
 
     def _on_files_dropped(self, files: list[str]) -> None:
         """拖进工作台：可能一部，也可能一批。运行中忽略。"""
