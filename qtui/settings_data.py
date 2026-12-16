@@ -252,9 +252,13 @@ def _probe_hardware(page) -> None:
                 "%s GB  ·  当前可用 %s GB" % (device.get("total_gb", "?"), free_gb)
             )
             # id 是 llama.cpp 的设备标识（Vulkan0 / CUDA0），末尾数字是设备序号
-            # （第 0 块 GPU），界面只展示后端名；真正传给 --device 的仍是完整 id
+            # （第 0 块 GPU）。界面显示「后端名(原始 id)」，如 Vulkan(Vulkan0)；
+            # 后端名从 id 里去掉序号得到，不写死；传给 --device 的仍是完整 id
             backend = str(device.get("id", "-"))
-            card.backend_value.setText(backend.rstrip("0123456789") or backend)
+            base = backend.rstrip("0123456789")
+            card.backend_value.setText(
+                f"{base}({backend})" if base and base != backend else backend
+            )
         else:
             card.device_value.setText("未检测到可用的 GPU 后端")
             card.vram_value.setText("纯 CPU 模式，速度会慢很多")
