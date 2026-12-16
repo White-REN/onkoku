@@ -70,7 +70,7 @@ def build_hardware_card(parent=None) -> Card:
     card.vram_value = _make_val("8 GB · 当前可用 6.2 GB")
     card.cpu_value = _make_val("AMD Ryzen 7 7800X3D")
     card.ram_value = _make_val("32 GB · 当前可用 18.4 GB")
-    card.backend_value = _make_val("cuda0")
+    card.backend_value = _make_val("Vulkan")
 
     rows = (
         ("显卡", card.device_value),
