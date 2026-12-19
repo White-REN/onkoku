@@ -129,6 +129,79 @@ def main() -> None:
         check("重来清掉 ja.srt", not (transcribe / f"{v1.stem}.ja.srt").exists())
         check("不碰别的片的缓存", (translate / "别的片.zh.srt").exists())
         check("清完后不再提示", inspect_file(str(v1)) is None)
+
+        # ---- 5) sweep_stale_temp：7 天 TTL / 按最新文件 / 跳活锁 ----
+        import os
+        import time
+
+        from paths import RESUME_KEEP_DAYS, sweep_stale_temp
+
+        equal("保留期 7 天", RESUME_KEEP_DAYS, 7)
+
+        sweep_root = work / "sweep_temp"
+        sweep_root.mkdir(parents=True)
+        paths.TEMP_ROOT = sweep_root
+
+        now = time.time()
+        old_t = now - 8 * 86400
+        fresh_t = now - 1 * 86400
+
+        def make_tree(name, files, age):
+            folder = sweep_root / name
+            for rel in files:
+                f = folder / rel
+                f.parent.mkdir(parents=True, exist_ok=True)
+                f.write_text("x", encoding="utf-8")
+            for q in sorted(folder.rglob("*"), reverse=True) + [folder]:
+                os.utime(q, (age, age))
+            return folder
+
+        old_dir = make_tree("old_translate", ["a.zh.srt", "whisper/window_000.json"], old_t)
+        fresh_dir = make_tree("fresh_translate", ["b.zh.srt"], fresh_t)
+        mixed_dir = make_tree("mixed_dir", ["a.srt", "whisper/recent.json"], old_t)
+        # 让嵌套文件是新的（顶层目录还是老的）
+        recent_file = mixed_dir / "whisper" / "recent.json"
+        os.utime(recent_file, (now, now))
+        os.utime(recent_file.parent, (now, now))
+
+        # 活锁：当前进程占着 transcribe；带当前 pid 的冲突目录
+        active_base = make_tree("transcribe", ["audio.wav"], old_t)
+        (sweep_root / "transcribe.lock").write_text(str(os.getpid()), encoding="utf-8")
+        active_pid_dir = make_tree(f"translate-{os.getpid()}", ["c.zh.srt"], old_t)
+
+        # 死锁：pid 不存在 → 锁文件清掉
+        dead_lock = sweep_root / "translate.lock"
+        dead_lock.write_text("999999", encoding="utf-8")
+        check("测试用 999999 不是活进程", not paths._pid_alive(999999))
+
+        old_log = sweep_root / "llama-server.log"
+        old_log.write_text("old", encoding="utf-8")
+        os.utime(old_log, (old_t, old_t))
+        fresh_log = sweep_root / "recent.log"
+        fresh_log.write_text("new", encoding="utf-8")
+
+        sweep_stale_temp()
+
+        check("8 天没动的目录被清掉", not old_dir.exists())
+        check("1 天内的目录保留", fresh_dir.exists())
+        check("顶层老但里面有新文件 → 保留", mixed_dir.exists())
+        check("活锁占着的目录保留", active_base.exists() and (sweep_root / "transcribe.lock").exists())
+        check("活 pid 的冲突目录保留", active_pid_dir.exists())
+        check("死锁文件被清掉", not dead_lock.exists())
+
+        # 冲突退让目录：pid 已死，即使 1 分钟前写的也立即清
+        dead_pid_dir = make_tree("translate-999999", ["d.zh.srt"], now)
+        sweep_stale_temp()
+        check("死 pid 冲突目录立即清", not dead_pid_dir.exists())
+        check("1 天目录仍保留（重查）", fresh_dir.exists())
+        check("过期散落文件被清掉", not old_log.exists())
+        check("新的散落文件保留", fresh_log.exists())
+
+        # days 参数可调：5 天的目录在 days=3 时会被清
+        five_dir = make_tree("five_days", ["x.zh.srt"], now - 5 * 86400)
+        sweep_stale_temp(days=3)
+        check("days=3 时 5 天目录被清", not five_dir.exists())
+        check("1 天目录仍保留", fresh_dir.exists())
     finally:
         paths.TEMP_ROOT = real_root
         shutil.rmtree(work, ignore_errors=True)

@@ -894,7 +894,7 @@ def translate_subtitle(input_mkv, srt_file=None, mux=True):
 
 if __name__ == "__main__":
 
-    # 顺手清掉崩溃遗留的临时目录（两天前的）
+    # 顺手清掉超过保留期的中断任务缓存（默认 7 天；见 paths.RESUME_KEEP_DAYS）
     paths.sweep_stale_temp()
 
     if len(sys.argv) < 2:

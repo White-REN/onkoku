@@ -68,6 +68,15 @@ def run() -> int:
         return 0
 
     try:
+        # 开窗前顺手清一次过期的续传缓存（只删 7 天没动过的；有活着的锁就跳过）。
+        # 放在判断单实例之后、开窗之前：毫秒级，且不会和刚启动的任务抢目录。
+        try:
+            import paths
+
+            paths.sweep_stale_temp()
+        except Exception:
+            pass
+
         _, window = create_app()
         window.show()
         return app.exec()

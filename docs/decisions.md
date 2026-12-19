@@ -2410,3 +2410,23 @@ check_queue 101 项；全套 8 个检查通过；截图核对两页。
 
 新增 `check_resume.py`（24 项）与 `check_export.py`（23 项）；全套 10 个检查通过。
 真实一键出片验证：`测试片.ja.zh.srt`（1.3KB）落到视频同目录，日志打印「外挂字幕：…」。
+
+## 2026-12-19 续传缓存的清理策略
+
+续传提示（2.10.0）本身没改。补的是「没跑完的缓存留多久、什么时候清」：
+
+原来 `sweep_stale_temp(days=2)` 的四个问题：
+1. 只看顶层目录 mtime——往 whisper/ 写窗口文件不会更新上层 transcribe 的 mtime
+2. 只在 main.py 启动时调（开始任务才清）；开界面不跑任务就一直堆着
+3. 2 天偏短：周五晚取消、周一早回来就没了
+4. 不看锁：理论上可能删到正在跑的目录
+
+现在：
+- `paths.RESUME_KEEP_DAYS = 7`，保留 7 天没动的缓存（两小时片子的 audio.wav 就 ~200MB+）
+- 按目录内**最新文件**的 mtime 判断（`_newest_mtime` 递归）
+- 有活进程锁的临时目录不碰（base 目录看 `<kind>.lock` 的 pid，冲突目录看 `-<pid>`）
+- 死锁文件、死 pid 的 `<kind>-<pid>` 冲突目录立即清（续传只认 `temp/<kind>`，用不上）
+- 过期的散落文件（如旧 llama-server.log）一并清
+- 界面启动时（`qtui/app.py run()`，单实例检查之后、开窗前）也清一次；main.py 保留调用
+
+`check_resume.py` 补 sweep 断言（7 天 TTL、最新文件、活锁保护、死锁/死 pid、散落文件），共 38 项。

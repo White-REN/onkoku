@@ -232,22 +232,109 @@ def release_temp_dir(kind, folder, keep=False):
     TEMP_DIR = Path(os.environ.get("ONKOKU_TEMP_DIR") or (TEMP_ROOT / "shared"))
 
 
-def sweep_stale_temp(days=2):
-    """清掉崩溃遗留的临时目录，别让它们一直堆着。"""
+# 中断任务留下的续传缓存保留多久：7 天没动就清掉。
+# 超过这个时间，用户基本不会再回来续；而 audio.wav 一小时就 ~115MB，
+# 一条两小时的片子残留能占 200MB 以上。
+RESUME_KEEP_DAYS = 7
 
+
+def _newest_mtime(folder):
+    """目录里最新文件的 mtime。
+
+    不能只看目录本身的 mtime：往 whisper/ 里写窗口文件改的是子目录的
+    mtime，上层 transcribe/ 不动。
+    """
+    newest = 0.0
+
+    try:
+        newest = folder.stat().st_mtime
+    except OSError:
+        pass
+
+    for path in folder.rglob("*"):
+        try:
+            newest = max(newest, path.stat().st_mtime)
+        except OSError:
+            continue
+
+    return newest
+
+
+def _lock_owner_alive(lock):
+    try:
+        pid = int(lock.read_text(encoding="utf-8").strip() or 0)
+    except (OSError, ValueError):
+        return False
+
+    return bool(pid) and _pid_alive(pid)
+
+
+def _claimed_temp_names():
+    """当前有活进程持有的临时目录名（不含带 pid 后缀的冲突目录）。"""
+    claimed = set()
+
+    for lock in TEMP_ROOT.glob("*.lock"):
+        if _lock_owner_alive(lock):
+            claimed.add(lock.stem)
+
+    return claimed
+
+
+def _is_active_temp_dir(name, claimed):
+    if name in claimed:
+        return True
+
+    # 冲突退让目录：<kind>-<pid>，pid 还活着就说明在用
+    kind, sep, pid_text = name.rpartition("-")
+
+    if sep and pid_text.isdigit() and kind:
+        return _pid_alive(int(pid_text))
+
+    return False
+
+
+def sweep_stale_temp(days=RESUME_KEEP_DAYS):
+    """清掉超过 days 天没动过的中断任务缓存（续传用的临时目录）。
+
+    - 按「目录内最新文件」的 mtime 判断，而不是目录本身的
+    - 有活进程持锁的目录不碰（正在跑的任务）
+    - 顺带删掉锁主已经不存在的僵尸 .lock 和过期的散落文件（如旧日志）
+    """
     if not TEMP_ROOT.exists():
         return
 
     cutoff = time.time() - days * 86400
+    claimed = _claimed_temp_names()
 
-    for entry in TEMP_ROOT.iterdir():
+    for entry in list(TEMP_ROOT.iterdir()):
         try:
-            if entry.stat().st_mtime > cutoff:
-                continue
             if entry.is_dir():
-                shutil.rmtree(entry, ignore_errors=True)
-            elif entry.suffix == ".lock":
+                if _is_active_temp_dir(entry.name, claimed):
+                    continue
+
+                # 冲突退让目录 <kind>-<pid>：owner 进程已经不在了，
+                # 续传永远用不到它（续传只认 temp/<kind>）→ 立即清，不等 TTL
+                kind, sep, pid_text = entry.name.rpartition("-")
+
+                if sep and pid_text.isdigit() and kind and not _pid_alive(int(pid_text)):
+                    shutil.rmtree(entry, ignore_errors=True)
+                    continue
+
+                if _newest_mtime(entry) <= cutoff:
+                    shutil.rmtree(entry, ignore_errors=True)
+                continue
+
+            if not entry.is_file():
+                continue
+
+            if entry.suffix == ".lock":
+                if not _lock_owner_alive(entry):
+                    entry.unlink()
+                continue
+
+            if entry.stat().st_mtime <= cutoff:
                 entry.unlink()
+
         except OSError:
             continue
 
