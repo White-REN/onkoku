@@ -164,7 +164,8 @@ class MainWindow(QMainWindow):
             ("home", "01", "工作台", "WORKBENCH", "本地日语字幕流水线"),
             ("japanese", "02", "日语字幕", "JAPANESE SUBTITLE", "视频 → 语音识别 → 断句 → 日语字幕 MKV"),
             ("translate", "03", "字幕翻译", "SUBTITLE TRANSLATION", "日语字幕 → 中文双语 MKV"),
-            ("settings", "04", "设置", "SETTINGS", "模型、引擎与专有名词"),
+            ("editor", "04", "字幕校对", "SUBTITLE EDITOR", "成品 MKV → 逐条校对 → 重新封装"),
+            ("settings", "05", "设置", "SETTINGS", "模型、引擎与专有名词"),
         ]
 
         self._page_keys: list[str] = []
@@ -227,6 +228,7 @@ class MainWindow(QMainWindow):
         真实页面导入失败时（依赖缺失等）不至于连窗口都打不开。
         """
         try:
+            from qtui.editor import EditorPage
             from qtui.home import HomePage
             from qtui.pages import JapanesePage, TranslatePage
             from qtui.settings import SettingsPage
@@ -238,6 +240,7 @@ class MainWindow(QMainWindow):
             "home": HomePage(),
             "japanese": JapanesePage(),
             "translate": TranslatePage(),
+            "editor": EditorPage(),
             "settings": SettingsPage(),
         }
 
@@ -810,6 +813,14 @@ class MainWindow(QMainWindow):
                     controller.cancel()
             except Exception:
                 pass
+
+        # 字幕校对页可能正在重新封装（线程里跑 mux）：等它收尾再退，
+        # 否则销毁运行中的 QThread 会报错甚至崩掉
+        editor = self.pages.get("editor")
+        save_thread = getattr(editor, "_save_thread", None) if editor is not None else None
+
+        if save_thread is not None and save_thread.isRunning():
+            save_thread.wait(60000)
 
         super().closeEvent(event)
 

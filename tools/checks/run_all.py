@@ -29,6 +29,7 @@ CHECKS = [
     "check_single_instance.py",
     "check_resume.py",
     "check_export.py",
+    "check_editor.py",
 ]
 
 

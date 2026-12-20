@@ -114,25 +114,14 @@ def join_ja(pieces, limit=30):
     return "\n".join(lines)
 
 
-def merge_cues(ja_cues, zh_cues):
-    """以中文时间轴为准，把日文聚到每条中文上。
+def bucket_ja(ja_cues, zh_cues):
+    """把日文碎片归到每条中文下面：返回和 zh_cues 等长的列表，每项是日文碎片列表。
 
-    中文现在是整句级（一句话一条），日文还是 ASR 碎片。所以反过来遍历：
-    每个日文块归给「和它时间重叠最多」的那条中文，同一条中文的日文碎片
-    合并成一句。合并后每条中文都能配上它的完整日文，双语轨不会闪。
-
-    用最大重叠而不是「起点落在谁的范围里」：Whisper 的碎片时间戳和分组
-    边界常差 0.05 秒，按起点硬匹配会把日文挂到错的中文上。
+    编辑页要按「一条中文 + 它对应的日文原文」逐条展示，和双语轨用的是同一套配对
+    规则，不能各写一遍——否则编辑器里看到的日文和成品双语轨里的对不上。
     """
-
-    if not zh_cues:
-        return [(start, end, text) for start, end, text in ja_cues]
-
     if len(zh_cues) == len(ja_cues):
-        return [
-            (zs, ze, f"{zt}\n{join_ja([jt])}" if jt.strip() else zt)
-            for (zs, ze, zt), (_, _, jt) in zip(zh_cues, ja_cues)
-        ]
+        return [[jt] for _, _, jt in ja_cues]
 
     buckets = [[] for _ in zh_cues]
 
@@ -157,6 +146,25 @@ def merge_cues(ja_cues, zh_cues):
                     break
 
         buckets[best].append(text)
+
+    return buckets
+
+
+def merge_cues(ja_cues, zh_cues):
+    """以中文时间轴为准，把日文聚到每条中文上。
+
+    中文现在是整句级（一句话一条），日文还是 ASR 碎片。所以反过来遍历：
+    每个日文块归给「和它时间重叠最多」的那条中文，同一条中文的日文碎片
+    合并成一句。合并后每条中文都能配上它的完整日文，双语轨不会闪。
+
+    用最大重叠而不是「起点落在谁的范围里」：Whisper 的碎片时间戳和分组
+    边界常差 0.05 秒，按起点硬匹配会把日文挂到错的中文上。
+    """
+
+    if not zh_cues:
+        return [(start, end, text) for start, end, text in ja_cues]
+
+    buckets = bucket_ja(ja_cues, zh_cues)
 
     merged = []
 

@@ -41,6 +41,8 @@
 
 **外挂字幕**：设置页 OUTPUT 里「外挂字幕」四选：关闭 / 双语 / 纯中文 / 纯日文（默认双语）。出片时在视频同目录额外写一份 `.srt`：双语 = `片名.ja.zh.srt`、纯中文 = `片名.zh.srt`、纯日文 = `片名.ja.srt`。02 页只产日语字幕，选非关闭时写 `片名.ja.srt`。
 
+**字幕校对**：左侧「字幕校对」页，选或拖入成品 MKV。双语成品逐条列出「日文原文 + 中文译文」，02 页的日语成品只列日文；选中一条在下方改文字，支持搜索、只看已修改、还原本条 / 全部。点「保存并重新封装」把改后的字幕重新封回原 MKV（音视频不重编码，只换字幕轨），并同步同目录已存在的外挂 srt。只改文字，不改时间轴、不增删条目。
+
 只想做其中一步的话：
 
 1. 左侧选「日语字幕」，点选择视频
@@ -136,8 +138,9 @@ srt_builder.py    SudachiPy 分词 → 断句 → 去重 → 生成 SRT
 bilingual.py      把日中两条字幕合成为一条双语轨
 mux.py            ffmpeg 封装 MKV
 translate.py      调本地 llama-server 或 API 翻译
+subs_export.py    外挂字幕导出（出片时在视频旁写 srt）
 
-qtui/             Qt 界面（window / pages / pipeline / home / settings / model_picker 等）
+qtui/             Qt 界面（window / pages / editor / pipeline / home / settings / model_picker 等）
 tools/checks/     界面状态回归检查
 docs/mac-handover.md  mac 侧适配说明（跨平台要改的五处）
 build.py          一键打包
@@ -152,11 +155,11 @@ run-dev.bat       源码启动（设好运行库路径再跑 app.py，不用装�
 界面状态机的回归检查，不依赖 pytest，每个脚本自己跑自己判，失败返回非零。
 
 ```bash
-python tools/checks/run_all.py            # 7 个检查，约 20 秒
+python tools/checks/run_all.py            # 11 个检查，约 20 秒
 python tools/checks/run_all.py states     # 只跑名字里带 states 的
 ```
 
-覆盖：四个页面能开能切、按钮启用与运行中锁定、一键出片的进度怎么拆给两页、成功 / 失败 / 取消三条收尾、拖拽接受与拒绝、API 探测、单实例锁。
+覆盖：五个页面能开能切、按钮启用与运行中锁定、一键出片的进度怎么拆给两页、成功 / 失败 / 取消三条收尾、拖拽接受与拒绝、API 探测、单实例锁、续传检测与缓存清理、外挂字幕导出、字幕校对（读取 / 改字 / 重新封装 / 同步外挂）。
 
 ```bash
 python tools/checks/e2e_oneshot.py <视频>  # 真跑一次完整流水线
